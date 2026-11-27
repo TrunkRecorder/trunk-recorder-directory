@@ -1,4 +1,4 @@
-// The Worker, on two routes of trunkrecorder.pro:
+// The Worker, on two routes of trunkrecorder.pro (and the same two on www):
 //   /directory*        the directory's API (/directory/api/v1, api.ts, on D1 and R2)
 //                      and its website (the Vite build in dist/directory/; the
 //                      app's own routes, /directory/systems/…, get the app)

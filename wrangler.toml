@@ -5,6 +5,9 @@
 # own static Worker (TrunkRecorder/trunk-recorder-pro-site). A second route takes
 # /api/v1/fcc/*: the FCC license lookup Trunk Recorder Pro asks (src/fcc/), over
 # ArgusRF's FCC database. Routes win over the site's custom domain for their paths.
+# The site answers on www.trunkrecorder.pro too, so both routes are there as well:
+# without them, www's /directory is the site's 404 page (and so is the landing
+# page's map, which frames /directory/embed/tour).
 
 name = "trunk-recorder-directory"
 main = "src/worker.ts"
@@ -14,6 +17,8 @@ compatibility_flags = ["nodejs_compat"]
 routes = [
   { pattern = "trunkrecorder.pro/directory*", zone_name = "trunkrecorder.pro" },
   { pattern = "trunkrecorder.pro/api/v1/fcc/*", zone_name = "trunkrecorder.pro" },
+  { pattern = "www.trunkrecorder.pro/directory*", zone_name = "trunkrecorder.pro" },
+  { pattern = "www.trunkrecorder.pro/api/v1/fcc/*", zone_name = "trunkrecorder.pro" },
 ]
 
 # The website. Files are under dist/directory/ so their paths are the URL's;
