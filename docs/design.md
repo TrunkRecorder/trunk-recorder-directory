@@ -279,6 +279,7 @@ recorder's own decode.
 | Part | Contents |
 |---|---|
 | System | `type`, `name`, `fcc` map, band plan, its sites' `controlChannelsHz` / `expect` / `voiceChannelsHz` / `modulation` / `lcnTableHz` / colour code / RAN |
+| Site names | The names people gave the sites they record (TRP's `shareSiteNames`, on by default), not ones the recorder made; assertions, as a talkgroup's name is |
 | Talkgroups | The talkgroup CSV rows (number, alpha tag, description, mode, tag, category) |
 | Evidence | Identity heard (from status), control channels in use and alternates heard, voice frequencies granted with counts, talkgroups granted with counts and encryption seen, neighbours, patches, call signs heard, and decode quality (control messages per second, error rate) for each site |
 | Where | Nothing. The region weak identities are matched in comes from the towers the share is placed at. |
@@ -515,7 +516,8 @@ trust of each.
   (each supporter weighted by trust, and decaying with age).
 - **Hysteresis:** a challenger must lead the current value by a margin (say two
   independent supporters, or one steward) to replace it. That stops names flipping
-  back and forth between two camps.
+  back and forth between two camps. A value no one supports any more (its only
+  supporter corrected it) yields to any.
 - **A lock:** a steward can lock a field to a value. Shares asserting another value
   still add candidates, but don't change it. A lock is shown, with who set it and why.
 - **Close calls:** a close race (two candidates within the margin, each with several

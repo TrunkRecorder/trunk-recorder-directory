@@ -216,3 +216,21 @@ test("a share is checked: a broken one is refused; stewards' actions need the to
   assert.equal((await d.post("/quarantine", { actor: "r_x" }, false)).status, 401);
   assert.equal((await d.get("/systems/sys_nope0000")).status, 404);
 });
+
+test("a site's name: an announced one's once someone names it; its only namer can correct it, another's lead still holds", async () => {
+  const d = directory();
+  const [a, b, c] = [recorder(), recorder(), recorder()];
+  const first = await d.share(obs(a, [p25Site(1, 1, 851_000_000, { neighbours: [[1, 2, 852_000_000]] })]));
+  const id = first.json.system;
+  const name = async () => (await d.get(`/systems/${id}`)).json.sites[1].name;
+  assert.equal(await name(), "", "announced, unnamed");
+  const say = (who: string, name: string | undefined, rev?: number) => d.share(obs(who, [p25Site(1, 2, 852_000_000, { name })], rev === undefined ? {} : { directory: { id, rev } }));
+  let r = await say(b, "Nroth Tower");
+  assert.equal(await name(), "Nroth Tower");
+  // Its later shares say the version it had, as TRP's do.
+  r = await say(b, "Nroth Tower", r.json.rev);
+  r = await say(b, "North Tower", r.json.rev);
+  assert.equal(await name(), "North Tower", "no one else stands by the typo");
+  await say(c, "Tower North");
+  assert.equal(await name(), "North Tower", "one against one: it stays");
+});

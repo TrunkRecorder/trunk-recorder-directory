@@ -124,9 +124,10 @@ export class NameIndex {
     if (!best || best.value === current) return;
     const curScore = scored.find((c) => c.value === current)?.score ?? 0;
     const margin = TEXT_FIELDS.has(field) ? TEXT_MARGIN : SETTING_MARGIN;
-    // An empty field takes the first value anyone gives it.
+    // An empty field takes the first value anyone gives it; so does one no one stands by any more
+    // (its only supporter corrected it).
     // (Support decays by the millisecond: a lead of exactly the margin counts.)
-    if (!current || best.score >= curScore + margin - 1e-6) await cs.set(kind, id, field, best.value);
+    if (!current || curScore <= 0 || best.score >= curScore + margin - 1e-6) await cs.set(kind, id, field, best.value);
   }
 
   /** The candidates of a record's field, with their support (for pages). */
