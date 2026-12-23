@@ -75,6 +75,30 @@ test("talkgroups only heard are listed as not named yet; a name makes them activ
   assert.deepEqual([t.status, t.alpha, t.grants, t.encrypted], ["active", "SWAT", 5, true]);
 });
 
+test("names from RadioReference and files count as typed ones, each supporter keeping its source; unknown sources are typed", async () => {
+  const d = directory();
+  const site = p25Site(1, 1, 851e6, { name: "Simulcast", nameSource: "radioReference" });
+  const a = await d.share(obs(recorder(), [site], { talkgroups: [{ number: 5, alpha: "SWAT", source: "radioReference" }, { number: 6, alpha: "Fire", source: "file" }, { number: 7, alpha: "EMS", source: "scanner" as any }] }));
+  const tgs = (await d.get(`/systems/${a.json.system}/talkgroups`)).json.talkgroups;
+  assert.deepEqual(tgs.map((t: any) => [t.number, t.alpha]), [[5, "SWAT"], [6, "Fire"], [7, "EMS"]]);
+  assert.equal((await d.get(`/systems/${a.json.system}`)).json.sites[0].name, "Simulcast");
+  const sources = (v: string) => d.db.raw.prepare("SELECT s.source FROM supporters s JOIN candidates c ON c.id = s.candidate_id WHERE c.value = ?").all(v).map((r: any) => r.source);
+  assert.deepEqual([sources("SWAT"), sources("Fire"), sources("EMS"), sources("Simulcast"), sources("DC Fire and EMS")], [["radioReference"], ["file"], ["user"], ["radioReference"], ["user"]]);
+});
+
+test("rows and names from the directory back nothing, even from a recorder that isn't linked", async () => {
+  const d = directory();
+  const r = recorder();
+  const o = obs(r, [p25Site(1, 1, 851e6, { name: "North", nameSource: "directory" })], { talkgroups: [{ number: 5, alpha: "Copied", source: "directory" }] });
+  o.system.nameSource = "directory";
+  const a = await d.share(o);
+  assert.equal(a.status, 201, JSON.stringify(a.json));
+  const sys = (await d.get(`/systems/${a.json.system}`)).json;
+  assert.deepEqual([sys.name ?? "", sys.sites[0].name ?? ""], ["", ""]);
+  assert.deepEqual((await d.get(`/systems/${a.json.system}/talkgroups`)).json.talkgroups, []);
+  assert.equal((d.db.raw.prepare("SELECT COUNT(*) AS n FROM supporters").get() as { n: number }).n, 0);
+});
+
 test("a site's facts fill in, never erase: identity, modulation, band plan; frequencies on the raster", async () => {
   const d = directory();
   const s1 = p25Site(1, 1, 851_012_600);

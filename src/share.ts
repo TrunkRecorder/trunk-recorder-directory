@@ -11,9 +11,9 @@
 import { type ClaimKeys, callSignClaim, neighbourClaim, ownNeighbour, siteClaims, systemClaim } from "./claims.ts";
 import { type Db, type Row, insertRows, marks } from "./db.ts";
 import { NameIndex } from "./names.ts";
-import type { Observation, ObservedSite, SiteIdentity } from "./observation.ts";
+import type { Observation, ObservedSite, SiteIdentity, Source } from "./observation.ts";
 import { sameSite } from "./sites.ts";
-import { ChangeSet } from "./store.ts";
+import { ChangeSet, type KindName } from "./store.ts";
 
 const raster = (hz: number) => Math.round(hz / 6250) * 6250;
 const TG_FIELDS = ["alpha", "description", "mode", "tag", "category", "priority"] as const;
@@ -269,7 +269,7 @@ export async function applyShare(db: Db, obs: Observation, observationId: string
     site ??= sitesNow.find((x) => id.rfss != null && x.rfss === id.rfss && x.site === id.site) ?? null;
     if (!site) {
       site = await cs.create("site", {
-        system_id: sys, name: s.name ?? "", rfss: id.rfss ?? null, site: id.site ?? null, nac: id.nac ?? null,
+        system_id: sys, name: "", rfss: id.rfss ?? null, site: id.site ?? null, nac: id.nac ?? null,
         modulation: s.modulation ?? "", bandplan: s.bandplan ? JSON.stringify(s.bandplan) : "", lat: null, lon: null, loc_source: "",
         status: "heard", merged_into: null, first_heard: now, last_heard: now,
       });
@@ -366,10 +366,12 @@ export async function applyShare(db: Db, obs: Observation, observationId: string
   // What the recorder had when it imported (only changes from it count).
   const base = obs.directory && (await resolve(db, obs.directory.id)) === sys ? await valuesAt(db, sys, obs.directory.rev) : null;
   const echo = (id: string, field: string, v: string) => base !== null && String(base.get(id)?.[field] ?? "") === v;
-  if (obs.system.name && !echo(sys, "name", obs.system.name)) await names.assert("system", sys, "name", obs.system.name, obs.recorder);
-  for (const [i, s] of obs.system.sites.entries()) {
-    if (s.name && !echo(siteIds[i], "name", s.name)) await names.assert("site", siteIds[i], "name", s.name, obs.recorder);
-  }
+  // A value the recorder took from here backs nothing, linked or not.
+  const say = async (kind: KindName, id: string, field: string, v: string | undefined, from: Source = "user") => {
+    if (v && from !== "directory" && !echo(id, field, v)) await names.assert(kind, id, field, v, obs.recorder, from);
+  };
+  await say("system", sys, "name", obs.system.name, obs.system.nameSource);
+  for (const [i, s] of obs.system.sites.entries()) await say("site", siteIds[i], "name", s.name, s.nameSource);
   const ensureTg = async (number: number, status: string) => {
     let t = byNumber.get(number);
     if (!t) {
@@ -382,14 +384,11 @@ export async function applyShare(db: Db, obs: Observation, observationId: string
     return t;
   };
   for (const t of obs.talkgroups ?? []) {
+    if (t.source === "directory") continue;
     const row = await ensureTg(t.number, "active");
     const id = row.id as string;
     if (row.status === "heard" && t.alpha) await cs.set("talkgroup", id, "status", "active");
-    for (const f of TG_FIELDS) {
-      const v = t[f];
-      if (!v || echo(id, f, v)) continue;
-      await names.assert("talkgroup", id, f, v, obs.recorder);
-    }
+    for (const f of TG_FIELDS) await say("talkgroup", id, f, t[f], t.source);
   }
   const tgSites: unknown[][] = [];
   for (const h of obs.heardTalkgroups ?? []) {

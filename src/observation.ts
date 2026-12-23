@@ -23,6 +23,8 @@ export interface ObservedSite {
   /** The directory's ID for it, if TRP has one (it was imported, or shared before). */
   directoryId?: string;
   name?: string;
+  /** Where its name came from. */
+  nameSource?: Source;
   controlChannelsHz: number[];
   /** The site lock (`expect`). */
   expect?: SiteIdentity;
@@ -46,6 +48,21 @@ export interface ObservedSite {
   };
 }
 
+/**
+ * Where a name or a talkgroup row came from in the recorder: typed in (user),
+ * a file loaded (file: a talkgroup CSV, a Trunk Recorder config),
+ * RadioReference (radioReference: its API or a pasted table), the air (air),
+ * this directory (directory: imported, so never support). Anything else, or
+ * none: user.
+ */
+export type Source = "user" | "file" | "radioReference" | "air" | "directory";
+const SOURCES: readonly Source[] = ["user", "file", "radioReference", "air", "directory"];
+
+/** `v` as a [`Source`]: user unless it's one. */
+export function source(v: unknown): Source {
+  return SOURCES.includes(v as Source) ? (v as Source) : "user";
+}
+
 /** A row of TRP's talkgroup file. */
 export interface ObservedTalkgroup {
   number: number;
@@ -55,8 +72,8 @@ export interface ObservedTalkgroup {
   tag?: string;
   category?: string;
   priority?: string;
-  /** Where the row came from in TRP: the user, the air, the directory, a RadioReference paste. RR rows are never sent. */
-  source?: "user" | "air" | "directory";
+  /** Where the row's names came from. */
+  source?: Source;
 }
 
 export interface Observation {
@@ -69,6 +86,8 @@ export interface Observation {
   system: {
     type: "p25" | "smartnet" | "dmr" | "nxdn";
     name?: string;
+    /** Where its name came from. */
+    nameSource?: Source;
     fcc?: Record<string, { callSign: string; name?: string; from?: "user" | "air" | "lookup" }>;
     sites: ObservedSite[];
   };
@@ -113,6 +132,7 @@ export function parseObservation(x: unknown): Observation {
     return {
       directoryId: typeof s.directoryId === "string" && /^site_[0-9a-z]{6,26}$/.test(s.directoryId) ? s.directoryId : undefined,
       name: str(s.name, 64),
+      nameSource: source(s.nameSource),
       controlChannelsHz: ccs,
       expect: ident(s.expect),
       voiceChannelsHz: freqs(s.voiceChannelsHz),
@@ -144,7 +164,7 @@ export function parseObservation(x: unknown): Observation {
       tag: str(t.tag, 40),
       category: str(t.category, 64),
       priority: str(t.priority, 8),
-      source: t.source === "air" || t.source === "directory" ? t.source : "user",
+      source: source(t.source),
     }];
   });
   const heardTgs = (Array.isArray(o.heardTalkgroups) ? o.heardTalkgroups : []).slice(0, MAX_TALKGROUPS).flatMap((t) =>
@@ -165,7 +185,7 @@ export function parseObservation(x: unknown): Observation {
     recorder: o.recorder,
     app: str(o.app, 32) ?? "",
     directory: dir,
-    system: { type: sys.type, name: str(sys.name, 80), fcc, sites },
+    system: { type: sys.type, name: str(sys.name, 80), nameSource: source(sys.nameSource), fcc, sites },
     talkgroups: tgs,
     heardTalkgroups: heardTgs,
   };

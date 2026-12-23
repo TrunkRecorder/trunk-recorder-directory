@@ -33,7 +33,7 @@ export const KINDS: Record<string, Kind> = {
   claim: { table: "claims", key: "id", prefix: "cl", fields: ["key", "record_kind", "record_id"], stats: ["observations", "first_seen", "last_seen"], of: "record_id" },
   redirect: { table: "redirects", key: "id", prefix: null, fields: ["new_id"], stats: [], of: "new_id" },
   candidate: { table: "candidates", key: "id", prefix: "cand", fields: ["record_id", "field", "value"], stats: [], of: "record_id" },
-  supporter: { table: "supporters", key: "id", prefix: "sup", fields: ["candidate_id", "actor", "at", "weight", "void"], stats: [], of: "candidate_id" },
+  supporter: { table: "supporters", key: "id", prefix: "sup", fields: ["candidate_id", "actor", "at", "weight", "void", "source"], stats: [], of: "candidate_id" },
   lock: { table: "locks", key: "id", prefix: "lock", fields: ["record_id", "field", "value", "by", "at", "reason"], stats: [], of: "record_id" },
 };
 
