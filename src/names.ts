@@ -9,6 +9,7 @@
 // make thousands of queries.
 
 import { type Row, marks } from "./db.ts";
+import type { Source } from "./observation.ts";
 import type { ChangeSet, KindName } from "./store.ts";
 
 /** How far a challenger must lead the value shown to replace it (supporters' weight). */
@@ -85,11 +86,12 @@ export class NameIndex {
   }
 
   /**
-   * `actor` says `field` of record `id` is `value`: its support goes to that
+   * `actor` says `field` of record `id` is `value` (from `source`, kept with
+   * its support): its support goes to that
    * candidate (and leaves any other it backed for the field), and the value
    * shown is chosen again.
    */
-  async assert(kind: KindName, id: string, field: string, value: string, actor: string, weight = 1): Promise<void> {
+  async assert(kind: KindName, id: string, field: string, value: string, actor: string, source: Source = "user", weight = 1): Promise<void> {
     const cs = this.cs;
     let cand = this.candidates(id, field).find((c) => c.value === value);
     if (!cand) {
@@ -101,8 +103,11 @@ export class NameIndex {
       for (const s of this.supporters(c.id as string)) if (s.actor === actor && !s.void) await cs.set("supporter", s.id as string, "void", 1);
     }
     const mine = this.supporters(cand.id as string).find((s) => s.actor === actor);
-    if (!mine) this.addSup(await cs.create("supporter", { candidate_id: cand.id, actor, at: cs.at, weight, void: 0 }));
-    else if (mine.void) await cs.set("supporter", mine.id as string, "void", 0);
+    if (!mine) this.addSup(await cs.create("supporter", { candidate_id: cand.id, actor, at: cs.at, weight, void: 0, source }));
+    else {
+      if (mine.void) await cs.set("supporter", mine.id as string, "void", 0);
+      if (mine.source !== source) await cs.set("supporter", mine.id as string, "source", source);
+    }
     await this.choose(kind, id, field);
   }
 

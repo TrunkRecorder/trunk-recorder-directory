@@ -51,7 +51,7 @@ license.
 | Identity | A database ID per system (`sid`); matching the air to a record is left to the user | Records are keyed by what the air says (WACN/SysID/RFSS/Site, NAC, colour code, RAN, call sign), so a recorder can say "this is that system" by itself. |
 | Location | County membership plus hand-set rectangles, often defaults | Transmitter coordinates from FCC ULS (by call sign and frequency). A recorder's location is never stored. |
 | Getting it into a radio | A paid API, per-user RR login, SOAP | An open JSON API on trunkrecorder.pro; one click in TRP adds a system with its sites, talkgroups and licenses |
-| License | Private viewing only; anything else needs a license | Open data (see Licensing). FCC data is public domain. RR data is never imported. |
+| License | Private viewing only; anything else needs a license | Open data (see Licensing). FCC data is public domain. Names recorders took from RR are shared like typed ones, marked as RR's. |
 | Moderation | A volunteer admin per state, reviewing everything | Facts heard on the air are applied automatically when independent recorders agree. People review only what a person wrote (names, descriptions, merges). |
 
 We should keep what RR got right:
@@ -504,8 +504,14 @@ copy of a name counted as a vote, the first name entered would win forever. So:
   what they want to hear. Deleting is something a steward does, or the air
   (never heard, then retired).
 
-TRP tracks each talkgroup row's source for this: typed, from the air, from the
-directory, or pasted from RR. RR rows are never shared, as already decided.
+Each name a share carries says where it came from in TRP (`source` on a talkgroup
+row, `nameSource` on the system and its sites): typed (`user`), a file loaded
+(`file`: a talkgroup CSV, a Trunk Recorder config), RadioReference
+(`radioReference`: its API or a pasted table), the air, or the directory. Each
+supporter keeps its source, so what the directory serves can be limited by
+source later without asking recorders again. RR values count the same as typed
+ones (see Licensing). Directory values back nothing, linked or not: they're
+what the recorder copied from here.
 
 ### Choosing between names
 
@@ -799,10 +805,15 @@ ArgusRF's `argus` D1 database stays its own. The directory gets its own D1 datab
 - **Licensing:**
   - The directory's data under an open license. ODbL, or CC BY-SA, is a decision to make.
   - FCC data is public domain.
-  - **Nothing from RadioReference, ever:** not imports, and not users' pasted RR
-    tables. TRP's RadioReference talkgroup paste stays a local convenience, and
-    talkgroups that came from a paste aren't shared unless the user confirms they're
-    their own. That needs a `source` on talkgroup rows, which TRP doesn't track yet.
+  - **RadioReference:** RR's owner agreed that recorders may share what they built
+    with RR's data
+    ([trunk-recorder-pro#138](https://github.com/TrunkRecorder/trunk-recorder-pro/issues/138)):
+    every user of RR's API logs in with their own premium account. So names a
+    recorder took from RR (its API or a pasted table) are shared like typed ones.
+    Each supporter keeps its source (`radioReference`), so the directory can stop
+    serving RR's values, or serve them under other terms, if that's ever asked.
+    The directory never reads RR itself. Choosing the open license has to account
+    for these values.
 
 ## Phases
 
