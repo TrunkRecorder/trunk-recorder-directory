@@ -8,7 +8,7 @@ import Database from "better-sqlite3";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { handleFcc, nearestPerCallSign, type CallSignsResponse, type IdentifyResponse } from "../src/fcc/api.ts";
-import { boundingBox, haversineMetres, lookupTransmitters, toleranceHz } from "../src/fcc/query.ts";
+import { boundingBox, haversineMetres, lookupTransmitters, NARROW_INACTIVE_SQL, NARROW_SQL, toleranceHz } from "../src/fcc/query.ts";
 import { fccSqlite } from "../src/sqlite.ts";
 import type { Db } from "../src/db.ts";
 
@@ -88,14 +88,14 @@ describe("POST /api/v1/fcc/identify", () => {
     assert.equal(body.results[0].licenses[0].callSign, "KAAA999");
   });
 
-  it("finds a wide lapsed license for a signal as wide; a channel's scan stays short", async () => {
-    raw.prepare(`INSERT INTO transmitter_inactive (source, call_sign, freq_center_hz, freq_lower_hz, freq_upper_hz, lat, lon, location_kind, location_confidence, license_status) VALUES ('uls', 'WWIDE1', 450000000, 449900000, 450100000, 38.9, -77.03, 'fixed', 'exact', 'C')`).run();
-    const at = async (widthHz: number) => ((await (await post("identify", { lat: 38.9, lon: -77.03, signals: [{ freqHz: 450_000_000, widthHz }] })).json()) as IdentifyResponse).results[0].licenses.map((l) => l.callSign);
-    assert.deepEqual(await at(200_000), ["WWIDE1"]);
-    queries = [];
-    assert.deepEqual(await at(12_500), []);
-    const [, , from, to] = queries[1] as number[];
-    assert.ok(to - from <= 35_000, `${to - from} Hz of lower edges read`);
+  it("finds a lapsed license wider than its signal, by the centre index: no table is scanned", async () => {
+    raw.prepare(`INSERT INTO transmitter_inactive (source, call_sign, freq_center_hz, freq_lower_hz, freq_upper_hz, lat, lon, location_kind, location_confidence, license_status) VALUES ('uls', 'WWIDE1', 450000000, 449910000, 450090000, 38.9, -77.03, 'fixed', 'exact', 'C')`).run();
+    const r = (await (await post("identify", { lat: 38.9, lon: -77.03, signals: [{ freqHz: 450_000_000, widthHz: 12_500 }] })).json()) as IdentifyResponse;
+    assert.deepEqual(r.results[0].licenses.map((l) => l.callSign), ["WWIDE1"]);
+    for (const [sql, index] of [[NARROW_SQL, "idx_tx_center"], [NARROW_INACTIVE_SQL, "idx_txi_center"]]) {
+      const plan = (raw.prepare(`EXPLAIN QUERY PLAN ${sql}`).all(...Array(sql.split("?").length - 1).fill(0)) as { detail: string }[]).map((p) => p.detail).join("; ");
+      assert.ok(plan.includes(`SEARCH t USING INDEX ${index} `), plan);
+    }
   });
 
   it("a database too busy: what was found so far, and what wasn't looked up; nothing found, a 503 in plain words", async () => {

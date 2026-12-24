@@ -1,10 +1,9 @@
 // ArgusRF's FCC license lookup: which licensed transmitters are on a band near
 // a point, from its FCC ULS database (D1 `argus`, schema in schema.sql).
 //
-// COPIED from robotastic/argusrf at faeb0c8: shared/src/query.ts and the
-// functions of shared/src/geo.ts it uses, unchanged but for this header, the
-// one import made local, and the inactive table's narrower scan
-// (NARROW_HALF_SPAN_HZ here: ArgusRF's is 100 kHz). ArgusRF owns the data and its schema; this copy
+// COPIED from robotastic/argusrf from its centre-index change (PR #5): shared/src/query.ts and the
+// functions of shared/src/geo.ts it uses, unchanged but for this header and the
+// one import made local. ArgusRF owns the data and its schema; this copy
 // is how the directory's Worker reads it. If ArgusRF changes either, copy them
 // again (test/fcc.test.ts runs them on a database built from schema.sql).
 //
@@ -138,20 +137,18 @@ SELECT t.*, rs.description AS radio_service_desc
 
 /**
  * A narrow signal's lookup: licenses whose centre is within the window, by
- * the centre index (active) or a short range of the lower-edge index
- * (inactive, which has no centre index). Reads hundreds of rows, not the
- * 50 MHz window's hundred thousand.
+ * the centre index, which has the place too: only those nearby are fetched
+ * from the table. (A database made before idx_txi_center would read its whole
+ * inactive table for this: import one with it before deploying.)
  */
 function narrowSql(table: "transmitter" | "transmitter_inactive"): string {
   const activeClause = table === "transmitter" ? "AND +t.license_status = 'A'" : "";
-  const range = table === "transmitter"
-    ? "t.freq_center_hz BETWEEN ? AND ? AND +t.freq_lower_hz BETWEEN ? AND ?"
-    : "+t.freq_center_hz BETWEEN ? AND ? AND t.freq_lower_hz BETWEEN ? AND ?";
   return `
 SELECT t.*, rs.description AS radio_service_desc
   FROM ${table} t
   LEFT JOIN radio_service rs ON rs.code = t.radio_service_code
- WHERE ${range}
+ WHERE t.freq_center_hz BETWEEN ? AND ?
+   AND +t.freq_lower_hz BETWEEN ? AND ?
    ${activeClause}
    AND +t.lat BETWEEN ? AND ?
    AND +t.lon BETWEEN ? AND ?
@@ -168,14 +165,8 @@ export const NARROW_INACTIVE_SQL = narrowSql("transmitter_inactive");
 export const NARROW_MAX_HZ = 200_000;
 /** A narrow signal matches licenses centred within this of it (each side): a 10 kHz window, for a frequency read slightly off. */
 export const NARROW_FUZZ_HZ = 5_000;
-/**
- * How far below the window a narrow match's lower edge can be (its half-width;
- * channels are 25 kHz or less), or the signal's own width if that's more:
- * bounds the inactive table's scan. At 100 kHz it read 14,400 rows a lookup, at
- * this 3,900 (of 3.9M lapsed licenses, 10,000 are 25 to 200 kHz wide, and are
- * found only for a signal about as wide).
- */
-const NARROW_HALF_SPAN_HZ = 12_500;
+/** How far below the window a narrow match's lower edge can be (its half-width; channels are 25 kHz or less): a much wider emission isn't a match for a channel. */
+const NARROW_HALF_SPAN_HZ = 100_000;
 
 export interface LookupResult {
   transmitters: TransmitterHit[];
@@ -198,7 +189,7 @@ async function scan(
   narrow = false
 ): Promise<TransmitterHit[]> {
   const bb = boundingBox(input.lat, input.lon, input.radiusM);
-  const band = narrow ? [lo, hi, lo - Math.max(NARROW_HALF_SPAN_HZ, Math.abs(input.freqHiHz - input.freqLoHz)), hi] : [hi - MAX_BANDWIDTH_HZ, hi, lo];
+  const band = narrow ? [lo, hi, lo - NARROW_HALF_SPAN_HZ, hi] : [hi - MAX_BANDWIDTH_HZ, hi, lo];
   const rows = (await runner.all<TransmitterRow>(sql, [
     ...band,
     bb.minLat, bb.maxLat,

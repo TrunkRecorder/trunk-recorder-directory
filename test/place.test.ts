@@ -87,6 +87,16 @@ test("two equally good spots far apart are ambiguous, not a guess", () => {
   assert.equal(choose(rows, [851_012_500], [851_012_500, 852_012_500], new Set(["WBBB222"])).transmitters[0].callSign, "WBBB222");
 });
 
+test("a system wider than CLUSTER_KM is one place, whichever of its towers the database gives first", () => {
+  const row = (lat: number, f: number) => ({ call_sign: "WAAA111", licensee_name: "Wide", freq_center_hz: f, lat, lon: -77.0, structure_height_m: 30, power_erp_w: 100, class_station_code: "FB2", location_state: "VA", location_name: null, location_city: null, emissions: null });
+  // Towers 40 km apart, 80 km end to end.
+  const rows = [38.5, 38.86, 39.22].flatMap((lat) => [row(lat, 851_012_500), row(lat, 852_012_500)]);
+  for (const r of [rows, rows.toReversed(), [...rows.slice(2), ...rows.slice(0, 2)]]) {
+    const got = choose(r, [851_012_500], [851_012_500, 852_012_500], new Set());
+    assert.deepEqual([got.note, got.transmitters.map((t) => t.lat).sort()], ["", [38.5, 38.86, 39.22]]);
+  }
+});
+
 test("the Census boundaries: DC, Arlington, and outside any city", async () => {
   const p = fixturePlaces();
   assert.deepEqual(await p.at("DC", 38.8977, -77.0365), { state: "DC", county: "11001", place: "1150000" });
