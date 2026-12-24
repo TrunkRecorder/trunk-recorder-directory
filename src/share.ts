@@ -9,7 +9,7 @@
 // version they imported counts. One share is one change set.
 
 import { type ClaimKeys, callSignClaim, neighbourClaim, ownNeighbour, siteClaims, systemClaim } from "./claims.ts";
-import { type Db, type Row, insertRows } from "./db.ts";
+import { type Db, type Row, IN_LIST, insertRows, list } from "./db.ts";
 import { NameIndex } from "./names.ts";
 import type { Observation, ObservedSite, SiteIdentity, Source } from "./observation.ts";
 import { sameSite } from "./sites.ts";
@@ -387,7 +387,7 @@ export async function applyShare(db: Db, obs: Observation, observationId: string
   const byNumber = new Map(tgs.map((t) => [t.number as number, t]));
   const names = await NameIndex.load(cs, [sys, ...siteIds, ...tgs.map((t) => t.id as string)]);
   // What the recorder had when it imported (only changes from it count).
-  const base = obs.directory && (await cs.resolve(obs.directory.id)) === sys ? await valuesAt(db, sys, obs.directory.rev) : null;
+  const base = obs.directory && (await cs.resolve(obs.directory.id)) === sys ? await valuesAt(db, sys, obs.directory.rev, [(await cs.get("system", sys))!, ...(await cs.load("site", siteIds)), ...tgs]) : null;
   const echo = (id: string, field: string, v: string) => base !== null && String(base.get(id)?.[field] ?? "") === v;
   // A value the recorder took from here backs nothing, linked or not.
   const say = async (kind: KindName, id: string, field: string, v: string | undefined, from: Source = "user") => {
@@ -424,38 +424,44 @@ export async function applyShare(db: Db, obs: Observation, observationId: string
   cs.bump(sys);
 
   const revs = await cs.commit();
-  await reindex(db, sys);
+  // (Most shares only count what was heard: the index is as it was.)
+  if (cs.changed(SEARCHED)) await reindex(db, sys);
   const rev = revs.get(sys) ?? ((await db.all<{ rev: number }>("SELECT rev FROM systems WHERE id = ?", [sys]))[0]?.rev ?? 0);
   return { systemId: sys, rev, created, sites: siteIds, merged: [], changesetId: cs.empty ? null : cs.id, mergeWith: [...mergeWith].map(([id, e]) => ({ id, ...e })) };
 }
 
 /**
- * Each record of system `sys` as it was at version `rev`: field → value (the
- * revisioned fields), from its revisions. For telling a recorder's edits from
- * what it imported.
+ * These records of system `sys` (`now`: as they are) as they were at version
+ * `rev`: field → value, by undoing what changed since. For telling a
+ * recorder's edits from what it imported. (Undone, not replayed from the
+ * start: a recorder's version is recent, and a system's history only grows.)
+ * One made since, or moved here since by a merge, wasn't in it: left out.
  */
-export async function valuesAt(db: Db, sys: string, rev: number): Promise<Map<string, Record<string, unknown>>> {
-  const rows = await db.all<{ record_id: string; field: string; after: string | null }>(
-    `SELECT r.record_id, r.field, r.after FROM revisions r JOIN system_revs v ON v.changeset_id = r.changeset_id
-      WHERE v.system_id = ? AND v.rev <= ? AND r.record_kind IN ('system', 'site', 'talkgroup') ORDER BY r.seq`,
+export async function valuesAt(db: Db, sys: string, rev: number, now: Row[]): Promise<Map<string, Row>> {
+  const out = new Map(now.map((r) => [r.id as string, { ...r }]));
+  const since = await db.all<{ record_id: string; field: string; before: string | null }>(
+    `SELECT r.record_id, r.field, r.before FROM system_revs v CROSS JOIN revisions r ON r.changeset_id = v.changeset_id
+      WHERE v.system_id = ? AND v.rev > ? AND r.record_kind IN ('system', 'site', 'talkgroup') ORDER BY r.seq DESC`,
     [sys, rev],
   );
-  const out = new Map<string, Record<string, unknown>>();
-  for (const r of rows) {
-    const v = r.after === null ? null : JSON.parse(r.after);
-    if (r.field === "*") {
-      if (v) out.set(r.record_id, { ...v });
-      else out.delete(r.record_id);
-    } else {
-      const e = out.get(r.record_id) ?? {};
-      e[r.field] = v;
-      out.set(r.record_id, e);
-    }
+  for (const r of since) {
+    const e = out.get(r.record_id);
+    if (!e) continue;
+    if (r.field === "*" || r.field === "system_id") out.delete(r.record_id);
+    else e[r.field] = r.before === null ? null : JSON.parse(r.before);
   }
   return out;
 }
 
-/** The search index's rows for a system, again (its name, sites', talkgroups'). */
+/** What the search index has of a system: fields of its records whose change changes it (`*`: made or removed). */
+const SEARCHED: Record<string, string[]> = {
+  system: ["*", "name", "status"],
+  site: ["*", "name", "system_id"],
+  talkgroup: ["*", "alpha", "description", "tag", "category", "status", "system_id"],
+  license: ["*", "name", "call_sign", "system_id"],
+};
+
+/** A system's rows of the search index, again (its name, sites', talkgroups'): only those that changed are written. */
 export async function reindex(db: Db, sys: string): Promise<void> {
   const s = (await db.all<Row>("SELECT id, name, type, status FROM systems WHERE id = ?", [sys]))[0];
   const rows: unknown[][] = [];
@@ -474,5 +480,15 @@ export async function reindex(db: Db, sys: string): Promise<void> {
     }
     for (const x of await db.all<Row>("SELECT id, name FROM sites WHERE system_id = ? AND name != ''", [sys])) rows.push([x.id, sys, "site", x.name]);
   }
-  await db.batch([{ sql: "DELETE FROM search_fts WHERE system_id = ?", params: [sys] }, ...insertRows("search_fts", ["record_id", "system_id", "kind", "text"], rows)]);
+  const key = (r: unknown[]) => JSON.stringify([r[0], r[2], r[3]]);
+  const want = new Map(rows.map((r) => [key(r), r]));
+  const gone: number[] = [];
+  for (const h of await db.all<{ rowid: number; record_id: string; kind: string; text: string }>("SELECT rowid, record_id, kind, text FROM search_fts WHERE system_id = ?", [sys])) {
+    // (Had as it should be: left alone. Had twice, or not as it is now: taken out.)
+    if (!want.delete(key([h.record_id, sys, h.kind, h.text]))) gone.push(h.rowid);
+  }
+  await db.batch([
+    ...(gone.length ? [{ sql: `DELETE FROM search_fts WHERE rowid ${IN_LIST}`, params: [list(gone)] }] : []),
+    ...insertRows("search_fts", ["record_id", "system_id", "kind", "text"], [...want.values()]),
+  ]);
 }

@@ -27,6 +27,8 @@ export interface Env {
 
 /** How long an API answer is kept at the edge: as long as the data it's from hasn't changed (see dataVersion). */
 const API_TTL_S = 86_400;
+/** The directory's totals (/meta) are counted at most this often: that reads every row, and each share would have them counted again. */
+const TOTALS_S = 3600;
 
 /**
  * The directory's data version: its newest revision, share and placement (each
@@ -48,9 +50,9 @@ async function dataVersion(db: D1Database): Promise<string | null> {
 async function cachedRead(req: Request, env: Env, ctx: ExecutionContext | undefined, answer: () => Promise<Response>): Promise<Response> {
   const cache = typeof caches !== "undefined" ? (caches as unknown as { default: Cache }).default : null;
   if (req.method !== "GET" || !cache) return answer();
-  const v = await dataVersion(env.DB);
-  if (!v) return answer();
   const u = new URL(req.url);
+  const v = u.pathname === `${BASE}/meta` ? `h${Math.floor(Date.now() / (TOTALS_S * 1000))}` : await dataVersion(env.DB);
+  if (!v) return answer();
   u.searchParams.set("_v", v);
   const key = new Request(u.toString());
   const hit = await cache.match(key);

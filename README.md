@@ -103,7 +103,7 @@ and again against one database.
 
 All under `/directory/api/v1`. The exploring reads take `types=p25,smartnet,…` (default: every type). Every read is kept at the edge for a day under the directory's data version (its newest
 revision, share and placement: three rows read per request), so a change shows at once and an unchanged answer
-costs no D1 reads. Reads are open. A share needs no account: it carries the install's anonymous recorder ID,
+costs no D1 reads. The totals (`/meta`) are the exception: they read every row, so they're counted once an hour. Reads are open. A share needs no account: it carries the install's anonymous recorder ID,
 and is rate-limited. Stewards' and admins' actions need `ADMIN_TOKEN` (bearer) until there are accounts.
 
 | | |
@@ -119,7 +119,7 @@ and is rate-limited. Stewards' and admins' actions need `ADMIN_TOKEN` (bearer) u
 | `GET /nearby?lat=&lon=[&coarse=1]&radiusKm=` | Systems with a transmitter in range, nearest first, with their transmitters (power, height, frequency). The point isn't stored. |
 | `GET /statewide?state=MO` or `?lat=&lon=` | A state's statewide systems (the one a point is in; the point isn't stored): its State Licenses, which list no sites, each as the shared system that sends its call sign, or as the license (`fcc_<call sign>`) |
 | `GET /identify?claim=p25:bee00.3a9/1.5` | What an identity heard on the air is |
-| `GET /meta` | The directory in numbers: `systems`, `sites`, `talkgroups`, `shares`, `recorders` (whose shares were applied), `lastShare`, and where its placed transmitters are (`transmitters`, `states`, `counties`) |
+| `GET /meta` | The directory in numbers, counted once an hour: `systems`, `sites`, `talkgroups`, `shares`, `recorders` (whose shares were applied), `lastShare`, and where its placed transmitters are (`transmitters`, `states`, `counties`) |
 | `POST /observations` | A share from TRP (`src/observation.ts`) |
 | `POST /changesets/{id}/revert`, `POST /systems/{id}/revert {to}`, `POST /actors/{id}/revert` | Revert (token) |
 | `POST /merges {a, b, why}`, `GET /merge-proposals`, `POST /merge-proposals/{id}/reject` | Merging (token) |
