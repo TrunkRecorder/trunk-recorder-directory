@@ -42,6 +42,21 @@ test("a merge chooses a talkgroup's name again from both records' support", asyn
   assert.equal(tgs.find((t: any) => t.number === 10).alpha, "Ten B");
 });
 
+test("where a talkgroup is heard includes where those merged into it were, read by index", async () => {
+  const d = directory();
+  const heard = (cc: number, n: number, cell: string) => d.share(obs(recorder(), [p25Site(1, n, cc, bee)], { cell, heardTalkgroups: [{ number: 10, grants: 1, sites: [0], encrypted: false }] }));
+  const [a, b] = [await heard(851e6, 1, DC), await heard(853e6, 3, DENVER)];
+  await d.post("/merges", { a: a.json.system, b: b.json.system, why: "test" });
+  const asked: [string, unknown[]][] = [];
+  const all = d.db.all.bind(d.db);
+  d.db.all = (sql: string, params?: unknown[]) => (asked.push([sql, params ?? []]), all(sql, params)) as never;
+  const [tg] = (await d.get(`/systems/${a.json.system}/talkgroups`)).json.talkgroups;
+  assert.deepEqual(tg.sites.sort(), [a.json.sites[0], b.json.sites[0]].sort());
+  const [sql, params] = asked.find(([q]) => q.includes("talkgroup_sites"))!;
+  const plan = (d.db.raw.prepare(`EXPLAIN QUERY PLAN ${sql}`).all(...(params as never[])) as { detail: string }[]).map((r) => r.detail);
+  assert.ok(!plan.some((l) => /SCAN (ts|talkgroups|talkgroup_sites)\b/.test(l)), plan.join("; "));
+});
+
 test("merges are refused between different kinds, or a system and itself", async () => {
   const d = directory();
   const a = await d.share(obs(recorder(), [p25Site(1, 1, 851e6)]));

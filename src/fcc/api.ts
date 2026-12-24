@@ -47,6 +47,8 @@ export interface IdentifyResponse {
     historical: boolean;
     licenses: License[];
   }[];
+  /** The frequencies not looked up: the database was too busy to go on. They aren't in `results`. */
+  notLookedUp?: number[];
 }
 
 /** An active license's holder, by its call sign. Call signs not found (or only lapsed) are left out. */
@@ -70,6 +72,16 @@ const SCAN_FACTOR = 8;
 const TOLERANCE_HZ = 2_500;
 
 class BadRequest extends Error {}
+
+/** The database refuses queries for now: D1 does, when it's been asked for too much within a few seconds, or has too many waiting. */
+const isBusy = (e: unknown) => /D1 DB is overloaded|D1 DB exceeded|D1 DB storage operation exceeded timeout/i.test(e instanceof Error ? e.message : String(e));
+/** How long to wait before asking again, s. */
+const BUSY_S = 60;
+const busy = () => {
+  const r = json({ error: "the license database is busy: try again in a minute" }, 503);
+  r.headers.set("retry-after", String(BUSY_S));
+  return r;
+};
 
 const isNum = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
@@ -137,8 +149,10 @@ async function identify(db: Db, request: Request): Promise<Response> {
   const req = parseIdentify(await body(request));
   const { lat, lon, radiusM } = req;
   const results: IdentifyResponse["results"] = [];
-  // One indexed range scan each (at most 64): D1 is fine with that, in order.
-  for (const s of req.signals) {
+  // An indexed range scan each (at most 64), or two when nothing active is there, in order. When the
+  // database refuses one, asking on makes it worse: what's found so far is the answer, and says so.
+  let notLookedUp: number[] | undefined;
+  for (const [i, s] of req.signals.entries()) {
     const r = await lookupTransmitters(db, {
       freqLoHz: s.freqHz - s.widthHz / 2,
       freqHiHz: s.freqHz + s.widthHz / 2,
@@ -149,10 +163,17 @@ async function identify(db: Db, request: Request): Promise<Response> {
       // one license's many sites don't crowd out the next licensee.
       limit: PER_SIGNAL_LIMIT * SCAN_FACTOR,
       toleranceHz: TOLERANCE_HZ,
+    }).catch((e) => {
+      if (isBusy(e) && results.length) return null;
+      throw e;
     });
+    if (!r) {
+      notLookedUp = req.signals.slice(i).map((x) => x.freqHz);
+      break;
+    }
     results.push({ freqHz: s.freqHz, historical: r.historical, licenses: nearestPerCallSign(r.transmitters.map(toLicense)) });
   }
-  return json({ v: 1, query: { lat, lon, radiusM }, results } satisfies IdentifyResponse);
+  return json({ v: 1, query: { lat, lon, radiusM }, results, ...(notLookedUp ? { notLookedUp } : {}) } satisfies IdentifyResponse);
 }
 
 async function callSigns(db: Db, request: Request): Promise<Response> {
@@ -215,6 +236,7 @@ export async function handleFcc(db: Db, request: Request): Promise<Response | nu
     return null;
   } catch (e) {
     if (e instanceof BadRequest) return json({ error: e.message }, 400);
+    if (isBusy(e)) return busy();
     throw e;
   }
 }
