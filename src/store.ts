@@ -273,6 +273,11 @@ export class ChangeSet {
     this.systems.add(systemId);
   }
 
+  /** Whether it changes any of these fields, by kind of record (`*`: one made or removed). */
+  changed(fields: Record<string, string[]>): boolean {
+    return this.revisions.some((r) => fields[r.kind]?.includes(r.field));
+  }
+
   get empty(): boolean {
     return !this.revisions.length;
   }

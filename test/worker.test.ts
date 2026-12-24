@@ -132,10 +132,11 @@ test("API reads are kept at the edge until the data changes: a share answers ane
     const waits: Promise<unknown>[] = [];
     const ctx = { waitUntil: (p: Promise<unknown>) => void waits.push(p) } as unknown as ExecutionContext;
     const read = async () => {
-      const r = await worker.fetch(new Request("https://trunkrecorder.pro/directory/api/v1/meta"), e, ctx);
+      const r = await worker.fetch(new Request("https://trunkrecorder.pro/directory/api/v1/search?q=851.0000"), e, ctx);
       await Promise.all(waits);
-      return ((await r.json()) as any).systems;
+      return ((await r.json()) as any).hits.length;
     };
+    const total = async () => ((await (await worker.fetch(new Request("https://trunkrecorder.pro/directory/api/v1/meta"), e, ctx)).json()) as any).systems;
     assert.equal(await read(), 0);
     assert.equal(store.size, 1, "kept");
     assert.ok([...store.values()][0].headers.get("cache-control")!.includes("max-age=86400"));
@@ -143,11 +144,23 @@ test("API reads are kept at the edge until the data changes: a share answers ane
     await worker.fetch(new Request("https://trunkrecorder.pro/directory/api/v1/observations", { method: "POST", body: JSON.stringify(obs(recorder(), [p25Site(1, 1, 851e6)])) }), e, ctx);
     assert.equal(await read(), 1, "a share changes the version: answered anew");
     assert.equal(store.size, 2);
+    // The totals read every row: counted once an hour, not after every share.
+    assert.equal(await total(), 1);
+    await Promise.all(waits);
+    await worker.fetch(new Request("https://trunkrecorder.pro/directory/api/v1/observations", { method: "POST", body: JSON.stringify(obs(recorder(), [p25Site(1, 1, 861e6, { wacn: 0xabcde, sysId: 0x111 })])) }), e, ctx);
+    assert.equal(await total(), 1, "as they were counted this hour");
+    const now = Date.now;
+    Date.now = () => now() + 3600_000;
+    try {
+      assert.equal(await total(), 2, "an hour on");
+    } finally {
+      Date.now = now;
+    }
     // Errors and moderation's views aren't kept.
     await worker.fetch(new Request("https://trunkrecorder.pro/directory/api/v1/systems/sys_nope"), e, ctx);
     await worker.fetch(new Request("https://trunkrecorder.pro/directory/api/v1/merge-proposals"), e, ctx);
     await Promise.all(waits);
-    assert.equal(store.size, 2);
+    assert.equal(store.size, 4, "the two searches, and the two hours' totals");
   } finally {
     delete g.caches;
   }

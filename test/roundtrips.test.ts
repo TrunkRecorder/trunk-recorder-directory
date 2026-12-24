@@ -5,7 +5,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { BASE, handle } from "../src/api.ts";
-import type { Db } from "../src/db.ts";
+import type { Db, Row } from "../src/db.ts";
+import { valuesAt } from "../src/share.ts";
 import { fccSqlite, sqlite } from "../src/sqlite.ts";
 import { ChangeSet } from "../src/store.ts";
 import { fixturePlaces, obs, p25Site, recorder } from "./helpers.ts";
@@ -104,4 +105,51 @@ test("two systems merged by a share: a set number of times too", async () => {
     asked.push(m.asked);
   }
   assert.ok(asked[1] <= asked[0] + 8, `${asked}`);
+});
+
+test("a share that only counts what was heard leaves the search index alone; a new name writes that one row", async () => {
+  const { env, share } = setup();
+  const o = big(2, 50);
+  const first = await share(o);
+  o.directory = { id: first.system, rev: first.rev };
+  const written: { sql: string; params: unknown[] }[] = [];
+  const batch = env.db.batch;
+  env.db.batch = (stmts) => {
+    for (const s of stmts) if (s.sql.includes("search_fts")) written.push({ sql: s.sql, params: s.params ?? [] });
+    return batch(stmts);
+  };
+  await share(o);
+  assert.equal(written.length, 0);
+  // (Its only backer says otherwise now.)
+  o.talkgroups![4].alpha = "Renamed";
+  await share(o);
+  assert.equal(written.length, 2, "one taken out, one put in");
+  assert.equal((JSON.parse(written[0].params[0] as string) as number[]).length, 1);
+  const rows = await env.db.all<{ text: string }>("SELECT text FROM search_fts WHERE kind = 'talkgroup' ORDER BY text");
+  assert.equal(rows.length, 50);
+  assert.deepEqual(rows.filter((r) => r.text.includes("Renamed") || r.text.startsWith("TG 5 ")).map((r) => r.text), ["Renamed Talkgroup 5 Law"]);
+});
+
+test("what a recorder imported is found from what changed since, not the system's whole history", async () => {
+  const { env, share } = setup();
+  const o = big(1, 5);
+  const v1 = await share(o);
+  o.talkgroups![0].alpha = "Second";
+  const v2 = await share(o);
+  o.talkgroups![0].alpha = "Third";
+  o.talkgroups!.push({ number: 900, alpha: "New" });
+  const v3 = await share(o);
+  assert.deepEqual([v2.rev, v3.rev], [v1.rev + 1, v1.rev + 2]);
+  const now = await env.db.all<Row>("SELECT * FROM talkgroups WHERE system_id = ? ORDER BY number", [v1.system]);
+  const at = async (rev: number) => {
+    const was = await valuesAt(env.db, v1.system, rev, now);
+    return [was.size, was.get(now[0].id as string)?.alpha, was.get(now[5].id as string)?.alpha];
+  };
+  assert.deepEqual([await at(v1.rev), await at(v2.rev), await at(v3.rev)], [[5, "TG 1", undefined], [5, "Second", undefined], [6, "Third", "New"]]);
+  const { raw } = sqlite();
+  let sql = "";
+  await valuesAt({ all: async (s) => ((sql = s), []), batch: async () => {} }, "sys_x", 3, []);
+  const plan = (raw.prepare(`EXPLAIN QUERY PLAN ${sql}`).all("sys_x", 3) as { detail: string }[]).map((r) => r.detail).join("; ");
+  assert.match(plan, /SEARCH v USING .*INDEX .*\(system_id=\? AND rev>\?\)/);
+  assert.doesNotMatch(plan, /SCAN/);
 });
