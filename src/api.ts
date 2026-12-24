@@ -372,7 +372,7 @@ async function share(env: Env, req: Request): Promise<Response> {
     return json({ observation: id, system: obs.directory?.id ?? null, rev: obs.directory?.rev ?? 0, sites: [], created: false, merged: [] }, 202);
   }
   // Where it's from, by its towers (never its recorder): the region its weak identities match in, and its call signs.
-  const from = env.towersOf ? await env.towersOf(obs) : env.fcc ? await shareTowers(env.fcc, obs).catch(() => ownCallSigns(obs)) : ownCallSigns(obs);
+  const from = env.towersOf ? await env.towersOf(obs) : env.fcc ? await shareTowers(db, env.fcc, obs).catch(() => ownCallSigns(obs)) : ownCallSigns(obs);
   // Decisive evidence that it's of two systems: merge them first, so the share lands on one.
   const merged: string[] = [];
   for (let i = 0; i < 4; i++) {

@@ -62,6 +62,23 @@ test("a share asks the database a set number of times, however big it is: its fi
   }
 });
 
+test("a share naming sites already placed doesn't look their towers up again", async () => {
+  const { env, share } = setup();
+  const o = big(5, 10);
+  const first = await share(o);
+  o.directory = { id: first.system, rev: first.rev };
+  o.system.sites.forEach((s, i) => (s.directoryId = first.sites[i]));
+  const asked: string[] = [];
+  const all = env.fcc.all;
+  env.fcc.all = (sql, params) => (asked.push(sql), all(sql, params));
+  assert.equal((await share(o)).system, first.system);
+  assert.deepEqual(asked.filter((q) => q.includes("freq_center_hz BETWEEN")), []);
+  // One it doesn't know yet is.
+  o.system.sites.push(big(1, 0, 9).system.sites[0]);
+  await share(o);
+  assert.ok(asked.some((q) => q.includes("freq_center_hz BETWEEN")));
+});
+
 test("two systems merged by a share: a set number of times too", async () => {
   const asked: number[] = [];
   for (const [sites, tgs] of [[2, 20], [20, 1000]]) {

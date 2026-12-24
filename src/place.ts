@@ -23,7 +23,7 @@ import { cellOf, distanceKm, regionOf } from "./geo.ts";
 import type { Observation } from "./observation.ts";
 import type { Places } from "./places.ts";
 import { callSignClaim, type ClaimKeys, systemClaim } from "./claims.ts";
-import { claim, lookupClaims, reindex } from "./share.ts";
+import { claim, lookupClaims, reindex, resolveAll } from "./share.ts";
 import { ChangeSet } from "./store.ts";
 
 const HALF_CHANNEL = 3125;
@@ -31,8 +31,6 @@ const CLUSTER_KM = 60;
 /** Placed again after this long (licenses change), or when its frequencies do. */
 const REPLACE_MS = 30 * 24 * 3600_000;
 const MAX_FREQS = 40;
-/** Queries for sites' frequencies at once. */
-const AT_ONCE = 4;
 
 export interface Transmitter {
   callSign: string;
@@ -113,12 +111,10 @@ async function locate(fcc: Db, sites: { control: number[]; all: number[] }[], by
   }
   const known = new Set(callSigns);
   const out: ReturnType<typeof choose>[] = [];
-  for (let i = 0; i < groups.length; i += AT_ONCE) {
-    const some = await Promise.all(groups.slice(i, i + AT_ONCE).map(async (g) => {
-      const rows = [...byCall, ...(await rowsOn(fcc, [...g.freqs], HALF_CHANNEL))];
-      return g.sites.map((s) => choose(rows, s.control, s.all, known));
-    }));
-    out.push(...some.flat());
+  // (One after another: D1 refuses a database that does too much within 10 s, and lookups share this one.)
+  for (const g of groups) {
+    const rows = [...byCall, ...(await rowsOn(fcc, [...g.freqs], HALF_CHANNEL))];
+    out.push(...g.sites.map((s) => choose(rows, s.control, s.all, known)));
   }
   return out;
 }
@@ -129,8 +125,12 @@ async function locate(fcc: Db, sites: { control: number[]; all: number[] }[], by
  * and every call sign it has (its licenses, those heard on the air, its
  * towers'). Its weak identities (a default WACN, a SmartNet System ID) are
  * matched in that region, its call signs anywhere. Null region: no tower found.
+ *
+ * A site the directory has placed (by the directory ID its recorder keeps) has
+ * its towers in `db` already: only the others are looked up. Looking them all
+ * up again for every share was most of what the FCC database did.
  */
-export async function shareTowers(fcc: Db, obs: Observation): Promise<{ region: string | null; callSigns: string[] }> {
+export async function shareTowers(db: Db, fcc: Db, obs: Observation): Promise<{ region: string | null; callSigns: string[] }> {
   const raster = (hz: number) => Math.round(hz / 6250) * 6250;
   const own = [
     ...Object.values(obs.system.fcc ?? {}).map((l) => l.callSign),
@@ -139,7 +139,18 @@ export async function shareTowers(fcc: Db, obs: Observation): Promise<{ region: 
   const byCall = await rowsOf(fcc, own);
   const at: [number, number][] = [];
   const found = new Set(own);
+  const linked = obs.system.sites.flatMap((s) => (s.directoryId ? [s.directoryId] : []));
+  const ids = linked.length ? await resolveAll(db, linked) : [];
+  const now = new Map(linked.map((id, i) => [id, ids[i]]));
+  const placed = new Set(ids.length ? (await db.all<{ id: string }>(`SELECT site_id AS id FROM placements WHERE site_id ${IN_LIST}`, [list(ids)])).map((p) => p.id) : []);
+  if (placed.size) {
+    for (const t of await db.all<{ lat: number; lon: number; call_sign: string }>(`SELECT lat, lon, call_sign FROM site_transmitters WHERE site_id ${IN_LIST}`, [list(placed)])) {
+      at.push([t.lat, t.lon]);
+      found.add(t.call_sign);
+    }
+  }
   const sites = obs.system.sites.flatMap((site) => {
+    if (site.directoryId && placed.has(now.get(site.directoryId)!)) return [];
     const control = site.controlChannelsHz.map(raster);
     const all = [...new Set([...control, ...(site.voiceChannelsHz ?? []).map(raster), ...(site.heard?.voice ?? []).map((v) => raster(v.freqHz))])];
     return control.length ? [{ control, all }] : [];
