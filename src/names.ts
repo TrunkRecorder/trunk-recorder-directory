@@ -8,7 +8,7 @@
 // a change set (one read each), so a share of thousands of talkgroups doesn't
 // make thousands of queries.
 
-import { type Row, marks } from "./db.ts";
+import type { Row } from "./db.ts";
 import type { Source } from "./observation.ts";
 import type { ChangeSet, KindName } from "./store.ts";
 
@@ -40,17 +40,10 @@ export class NameIndex {
   static async load(cs: ChangeSet, recordIds: string[]): Promise<NameIndex> {
     const x = new NameIndex(cs);
     x.quarantined = new Set((await cs.db.all<{ actor: string }>("SELECT actor FROM quarantined")).map((r) => r.actor));
-    for (let i = 0; i < recordIds.length; i += 90) {
-      const ids = recordIds.slice(i, i + 90);
-      const cands = cs.adopt("candidate", await cs.db.all(`SELECT * FROM candidates WHERE record_id IN (${marks(ids.length)})`, ids));
-      for (const c of cands) x.addCand(c);
-      const cids = cands.map((c) => c.id as string);
-      for (let j = 0; j < cids.length; j += 90) {
-        const some = cids.slice(j, j + 90);
-        for (const s of cs.adopt("supporter", await cs.db.all(`SELECT * FROM supporters WHERE candidate_id IN (${marks(some.length)})`, some))) x.addSup(s);
-      }
-      for (const l of cs.adopt("lock", await cs.db.all(`SELECT * FROM locks WHERE record_id IN (${marks(ids.length)})`, ids))) x.addLock(l);
-    }
+    const cands = await cs.by("candidate", "record_id", recordIds);
+    for (const c of cands) x.addCand(c);
+    for (const s of await cs.by("supporter", "candidate_id", cands.map((c) => c.id))) x.addSup(s);
+    for (const l of await cs.by("lock", "record_id", recordIds)) x.addLock(l);
     return x;
   }
 

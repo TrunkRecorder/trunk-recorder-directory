@@ -39,18 +39,24 @@ export async function mergeSystems(db: Db, keepId: string, goneId: string, info:
   for (const f of ["wacn", "sys_id", "lat", "lon"] as const) if (keep[f] == null && gone[f] != null) await cs.set("system", keepId, f, gone[f]);
 
   // Sites: one that is the same site (sites.ts) is one.
-  const keepSites = await withControl(cs, await cs.query("site", "system_id = ?", [keepId], (r) => r.system_id === keepId));
-  const goneSites = await withControl(cs, await cs.query("site", "system_id = ?", [goneId], (r) => r.system_id === goneId));
+  const keepSites = await withControl(cs, await cs.by("site", "system_id", [keepId]));
+  const goneSites = await withControl(cs, await cs.by("site", "system_id", [goneId]));
+  const twinOf = (s: SiteRow) => (s.status === "merged" ? undefined : keepSites.find((k) => k.status !== "merged" && sameSite(k, s)));
+  await readLinks(cs, goneSites.filter(twinOf));
   for (const s of goneSites) {
-    const twin = s.status === "merged" ? undefined : keepSites.find((k) => k.status !== "merged" && sameSite(k, s));
+    const twin = twinOf(s);
     if (!twin) await cs.set("site", s.id as string, "system_id", keepId);
     else await absorbSite(cs, s, twin);
   }
 
   // Talkgroups: one number, one talkgroup; its candidates pooled.
-  const keepTgs = new Map((await cs.query("talkgroup", "system_id = ?", [keepId], (r) => r.system_id === keepId)).map((t) => [t.number as number, t]));
-  const goneTgs = await cs.query("talkgroup", "system_id = ?", [goneId], (r) => r.system_id === goneId);
+  const keepTgs = new Map((await cs.by("talkgroup", "system_id", [keepId])).map((t) => [t.number as number, t]));
+  const goneTgs = await cs.by("talkgroup", "system_id", [goneId]);
   const pooled: string[] = [];
+  // What it goes over one by one below, read at once.
+  const both = goneTgs.filter((t) => keepTgs.has(t.number as number)).map((t) => t.id);
+  await cs.by("candidate", "record_id", both);
+  await cs.by("lock", "record_id", both);
   for (const t of goneTgs) {
     const id = t.id as string;
     const twin = keepTgs.get(t.number as number);
@@ -59,8 +65,8 @@ export async function mergeSystems(db: Db, keepId: string, goneId: string, info:
       continue;
     }
     const twinId = twin.id as string;
-    for (const c of await cs.query("candidate", "record_id = ?", [id], (r) => r.record_id === id)) await cs.set("candidate", c.id as string, "record_id", twinId);
-    for (const l of await cs.query("lock", "record_id = ?", [id], (r) => r.record_id === id)) await cs.set("lock", l.id as string, "record_id", twinId);
+    for (const c of await cs.by("candidate", "record_id", [id])) await cs.set("candidate", c.id as string, "record_id", twinId);
+    for (const l of await cs.by("lock", "record_id", [id])) await cs.set("lock", l.id as string, "record_id", twinId);
     // The twin's own values, if it had none.
     for (const f of TG_FIELDS) if (!twin[f] && t[f]) await cs.set("talkgroup", twinId, f, t[f]);
     if (twin.status === "heard" && t.status === "active") await cs.set("talkgroup", twinId, "status", "active");
@@ -70,9 +76,9 @@ export async function mergeSystems(db: Db, keepId: string, goneId: string, info:
     pooled.push(twinId);
   }
 
-  for (const l of await cs.query("license", "system_id = ?", [goneId], (r) => r.system_id === goneId)) await cs.set("license", l.id as string, "system_id", keepId);
-  for (const c of await cs.query("claim", "record_id = ?", [goneId], (r) => r.record_id === goneId)) await cs.set("claim", c.id as string, "record_id", keepId);
-  for (const c of await cs.query("candidate", "record_id = ?", [goneId], (r) => r.record_id === goneId)) await cs.set("candidate", c.id as string, "record_id", keepId);
+  for (const l of await cs.by("license", "system_id", [goneId])) await cs.set("license", l.id as string, "system_id", keepId);
+  for (const c of await cs.by("claim", "record_id", [goneId])) await cs.set("claim", c.id as string, "record_id", keepId);
+  for (const c of await cs.by("candidate", "record_id", [goneId])) await cs.set("candidate", c.id as string, "record_id", keepId);
 
   // Names chosen again where candidates were pooled.
   const names = await NameIndex.load(cs, [keepId, ...pooled]);
@@ -94,28 +100,37 @@ type SiteRow = Row & { rfss: number | null; site: number | null; controlHz: numb
 /** Sites with their control channels, as sites.ts compares them. */
 async function withControl(cs: ChangeSet, sites: Row[]): Promise<SiteRow[]> {
   const out: SiteRow[] = [];
+  await cs.by("freq", "site_id", sites.map((s) => s.id));
   for (const s of sites) {
     const id = s.id as string;
-    const cc = await cs.query("freq", "site_id = ? AND use = 'control'", [id], (r) => r.site_id === id && r.use === "control");
+    const cc = (await cs.by("freq", "site_id", [id])).filter((r) => r.use === "control");
     out.push({ ...s, rfss: s.rfss as number | null, site: s.site as number | null, controlHz: cc.map((f) => f.freq_hz as number) });
   }
   return out;
+}
+
+/** Read at once what [absorbSite] moves of each of these sites (their channels are read: [withControl]). */
+async function readLinks(cs: ChangeSet, sites: Row[]): Promise<void> {
+  const ids = sites.map((s) => s.id);
+  await cs.by("neighbour", "site_id", ids);
+  await cs.by("neighbour", "neighbour_id", ids);
+  await cs.by("claim", "record_id", ids);
 }
 
 /** Site `gone` is site `twin`: its channels, neighbour links and claims move there, and its ID redirects. */
 async function absorbSite(cs: ChangeSet, gone: Row, twin: Row): Promise<void> {
   const id = gone.id as string;
   const twinId = twin.id as string;
-  const have = new Set((await cs.query("freq", "site_id = ?", [twinId], (r) => r.site_id === twinId)).map((f) => `${f.use}:${f.freq_hz}`));
-  for (const f of await cs.query("freq", "site_id = ?", [id], (r) => r.site_id === id)) {
+  const have = new Set((await cs.by("freq", "site_id", [twinId])).map((f) => `${f.use}:${f.freq_hz}`));
+  for (const f of await cs.by("freq", "site_id", [id])) {
     // A channel both had is the twin's already.
     if (!have.has(`${f.use}:${f.freq_hz}`)) await cs.set("freq", f.id as string, "site_id", twinId);
   }
-  for (const n of await cs.query("neighbour", "site_id = ? OR neighbour_id = ?", [id, id], (r) => r.site_id === id || r.neighbour_id === id)) {
+  for (const n of new Set([...(await cs.by("neighbour", "site_id", [id])), ...(await cs.by("neighbour", "neighbour_id", [id]))])) {
     if (n.site_id === id) await cs.set("neighbour", n.id as string, "site_id", twinId);
     if (n.neighbour_id === id) await cs.set("neighbour", n.id as string, "neighbour_id", twinId);
   }
-  for (const c of await cs.query("claim", "record_id = ?", [id], (r) => r.record_id === id)) await cs.set("claim", c.id as string, "record_id", twinId);
+  for (const c of await cs.by("claim", "record_id", [id])) await cs.set("claim", c.id as string, "record_id", twinId);
   if (twin.status === "announced" && gone.status === "heard") await cs.set("site", twinId, "status", "heard");
   for (const f of ["name", "nac", "rfss", "site"] as const) if (twin[f] == null || twin[f] === "") if (gone[f] != null && gone[f] !== "") await cs.set("site", twinId, f, gone[f]);
   await cs.set("site", id, "status", "merged");
@@ -131,7 +146,7 @@ async function absorbSite(cs: ChangeSet, gone: Row, twin: Row): Promise<void> {
  */
 export async function mergeSiteTwins(db: Db, systemId: string, info: Omit<ChangeSetInfo, "kind">): Promise<string[]> {
   const cs = new ChangeSet(db, { ...info, kind: "merge", note: "the same site, recorded twice" });
-  const sites = (await withControl(cs, await cs.query("site", "system_id = ?", [systemId], (r) => r.system_id === systemId)))
+  const sites = (await withControl(cs, await cs.by("site", "system_id", [systemId])))
     .filter((s) => s.status === "heard" || s.status === "announced")
     .sort((a, b) => ((a.first_heard as number) ?? Infinity) - ((b.first_heard as number) ?? Infinity) || String(a.id).localeCompare(String(b.id)));
   const gone: string[] = [];

@@ -32,6 +32,16 @@ test("a merge: sites unioned (the announced twin filled in), talkgroups pooled b
   assert.equal(gone.length, 1, "the gone record's 1-2 merged into the announced 1-2");
 });
 
+test("a merge chooses a talkgroup's name again from both records' support", async () => {
+  const d = directory();
+  const { a, b } = await twoRecords(d);
+  // Three more recorders call it what the gone one does: well past the one behind the kept one's name.
+  for (let i = 0; i < 3; i++) await d.share(obs(recorder(), [p25Site(1, 3, 853e6, bee)], { cell: DENVER, talkgroups: [{ number: 10, alpha: "Ten B" }] }));
+  assert.equal((await d.post("/merges", { a, b, why: "test" })).json.kept, a);
+  const tgs = (await d.get(`/systems/${a}/talkgroups`)).json.talkgroups;
+  assert.equal(tgs.find((t: any) => t.number === 10).alpha, "Ten B");
+});
+
 test("merges are refused between different kinds, or a system and itself", async () => {
   const d = directory();
   const a = await d.share(obs(recorder(), [p25Site(1, 1, 851e6)]));
