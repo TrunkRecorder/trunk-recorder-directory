@@ -9,7 +9,7 @@
 // version they imported counts. One share is one change set.
 
 import { type ClaimKeys, callSignClaim, neighbourClaim, ownNeighbour, siteClaims, systemClaim } from "./claims.ts";
-import { type Db, type Row, insertRows, marks } from "./db.ts";
+import { type Db, type Row, insertRows } from "./db.ts";
 import { NameIndex } from "./names.ts";
 import type { Observation, ObservedSite, SiteIdentity, Source } from "./observation.ts";
 import { sameSite } from "./sites.ts";
@@ -30,24 +30,21 @@ export interface ShareResult {
 }
 
 /** Follow redirects (a merged record's ID) to the record now. */
-export async function resolve(db: Db, id: string): Promise<string> {
-  for (let i = 0; i < 8; i++) {
-    const r = (await db.all<{ new_id: string }>("SELECT new_id FROM redirects WHERE id = ?", [id]))[0];
-    if (!r) return id;
-    id = r.new_id;
-  }
-  return id;
-}
+export const resolve = async (db: Db, id: string): Promise<string> => (await resolveAll(db, [id]))[0];
+
+/** Each of `ids`, its redirects followed. */
+export const resolveAll = (db: Db, ids: string[]): Promise<string[]> => new ChangeSet(db, { actorKind: "system", actorId: "read", kind: "edit" }).resolveAll(ids);
 
 /** The records claims point at, best first (strong claims, then most observed). */
 export async function lookupClaims(cs: ChangeSet, claims: ClaimKeys[], kind: string): Promise<{ id: string; strong: boolean }[]> {
   const keys = claims.flatMap((c) => c.lookup);
   if (!keys.length) return [];
   const strongKeys = new Set(claims.filter((c) => c.strong).flatMap((c) => c.lookup));
-  const rows = await cs.query("claim", `key IN (${marks(keys.length)}) AND record_kind = ?`, [...keys, kind], (r) => keys.includes(r.key as string) && r.record_kind === kind);
+  const rows = (await cs.by("claim", "key", keys)).filter((r) => r.record_kind === kind);
+  const ids = await cs.resolveAll(rows.map((r) => r.record_id as string));
   const by = new Map<string, { id: string; strong: boolean; n: number }>();
-  for (const r of rows) {
-    const id = await resolve(cs.db, r.record_id as string);
+  for (const [i, r] of rows.entries()) {
+    const id = ids[i];
     const e = by.get(id) ?? { id, strong: false, n: 0 };
     e.strong ||= strongKeys.has(r.key as string);
     e.n += (r.observations as number) ?? 0;
@@ -58,11 +55,34 @@ export async function lookupClaims(cs: ChangeSet, claims: ClaimKeys[], kind: str
 
 /** Make sure `record` has these claims, and count this observation on them. */
 export async function claim(cs: ChangeSet, claims: ClaimKeys[], kind: string, recordId: string): Promise<void> {
-  for (const key of claims.flatMap((c) => c.store)) {
-    const have = await cs.query("claim", "key = ? AND record_id = ?", [key, recordId], (r) => r.key === key && r.record_id === recordId);
-    const c = have[0] ?? (await cs.create("claim", { key, record_kind: kind, record_id: recordId, observations: 0, first_seen: cs.at }));
+  const keys = claims.flatMap((c) => c.store);
+  await cs.by("claim", "key", keys);
+  for (const key of keys) {
+    const have = (await cs.by("claim", "key", [key])).find((r) => r.record_id === recordId);
+    const c = have ?? (await cs.create("claim", { key, record_kind: kind, record_id: recordId, observations: 0, first_seen: cs.at }));
     await cs.stat("claim", c.id as string, { last_seen: cs.at }, { observations: 1 });
   }
+}
+
+/**
+ * Read at once what finding a share's system and sites, and applying it, goes
+ * over one by one: every claim it can match (its sites', its neighbours', its
+ * system's), and the sites and systems they and its directory IDs point at. A
+ * query a site and neighbour each took a statewide system's share past the
+ * recorder's timeout.
+ */
+async function readFor(cs: ChangeSet, obs: Observation, region: string | null, ids: SiteIdentity[], callSigns: string[]): Promise<void> {
+  const type = obs.system.type;
+  const claims = [
+    ...callSigns.map((c) => callSignClaim(type, c)),
+    ...obs.system.sites.flatMap((s, i) => [systemClaim(type, ids[i], region), ...siteClaims(type, ids[i], s.controlChannelsHz, region), ...(s.heard?.neighbours ?? []).map((n) => neighbourClaim(type, ids[i], n, region))]),
+  ];
+  const rows = await cs.by("claim", "key", claims.flatMap((c) => c?.lookup ?? []));
+  const linked = [obs.directory?.id, ...obs.system.sites.map((s) => s.directoryId)].filter((x): x is string => !!x);
+  const found = await cs.resolveAll([...new Set([...linked, ...rows.map((r) => r.record_id as string)])]);
+  const sites = await cs.load("site", found.filter((id) => id.startsWith("site_")));
+  const systems = await cs.resolveAll(sites.map((s) => s.system_id as string));
+  await cs.load("system", [...systems, ...found.filter((id) => id.startsWith("sys_"))]);
 }
 
 const identityOf = (s: ObservedSite): SiteIdentity => ({ ...(s.expect ?? {}), ...Object.fromEntries(Object.entries(s.heard?.identity ?? {}).filter(([, v]) => v != null)) });
@@ -75,7 +95,7 @@ const identityOf = (s: ObservedSite): SiteIdentity => ({ ...(s.expect ?? {}), ..
 async function weakMatchHolds(cs: ChangeSet, siteId: string, id: SiteIdentity): Promise<boolean> {
   const site = await cs.get("site", siteId);
   if (!site || site.status === "merged" || site.status === "retired") return false;
-  const sys = await cs.get("system", await resolve(cs.db, site.system_id as string));
+  const sys = await cs.get("system", await cs.resolve(site.system_id as string));
   if (!sys || sys.status !== "active") return false;
   if (!sameIdentity(sys, [id])) return false;
   if (differs(site.rfss, id.rfss) || differs(site.site, id.site)) return false;
@@ -106,11 +126,11 @@ async function findSystem(cs: ChangeSet, obs: Observation, region: string | null
     const had = mergeWith.get(id);
     if (!had || (decisive && !had.decisive)) mergeWith.set(id, { why, decisive });
   };
-  const db = cs.db;
+  await readFor(cs, obs, region, ids, callSigns);
   const type = obs.system.type;
   let systemId: string | null = null;
   if (obs.directory?.id) {
-    const id = await resolve(db, obs.directory.id);
+    const id = await cs.resolve(obs.directory.id);
     const s = await cs.get("system", id);
     if (s && s.status !== "hidden" && s.type === type) systemId = id;
   }
@@ -120,7 +140,7 @@ async function findSystem(cs: ChangeSet, obs: Observation, region: string | null
     let found: string | null = null;
     let strong = false;
     if (s.directoryId) {
-      const id = await resolve(db, s.directoryId);
+      const id = await cs.resolve(s.directoryId);
       if (await cs.get("site", id)) [found, strong] = [id, true];
     }
     if (!found) {
@@ -137,7 +157,7 @@ async function findSystem(cs: ChangeSet, obs: Observation, region: string | null
   const sitesSystems: { id: string; strong: boolean }[] = [];
   for (const [i, id] of siteMatch.entries()) {
     const sys = id ? ((await cs.get("site", id))?.system_id as string) : null;
-    if (sys) sitesSystems.push({ id: await resolve(db, sys), strong: siteStrong[i] });
+    if (sys) sitesSystems.push({ id: await cs.resolve(sys), strong: siteStrong[i] });
   }
   if (!systemId && sitesSystems.length) {
     const count = new Map<string, number>();
@@ -151,14 +171,15 @@ async function findSystem(cs: ChangeSet, obs: Observation, region: string | null
   // Within the system it is, a site nothing named yet is one of its own that is the same site (sites.ts):
   // a share without site IDs (a first share after an import) or claims (a weak identity without a region).
   if (systemId) {
-    const own = (await cs.query("site", "system_id = ?", [systemId], (r) => r.system_id === systemId)).filter((x) => x.status === "heard" || x.status === "announced");
+    const own = (await cs.by("site", "system_id", [systemId])).filter((x) => x.status === "heard" || x.status === "announced");
+    if (siteMatch.some((x) => !x)) await cs.by("freq", "site_id", own.map((x) => x.id));
     for (const [i, s] of obs.system.sites.entries()) {
       if (siteMatch[i]) continue;
       const me = { rfss: ids[i].rfss ?? null, site: ids[i].site ?? null, controlHz: s.controlChannelsHz };
       for (const x of own) {
         const xid = x.id as string;
         if (siteMatch.includes(xid)) continue;
-        const cc = await cs.query("freq", "site_id = ? AND use = 'control'", [xid], (r) => r.site_id === xid && r.use === "control");
+        const cc = (await cs.by("freq", "site_id", [xid])).filter((r) => r.use === "control");
         if (sameSite(me, { rfss: x.rfss as number | null, site: x.site as number | null, controlHz: cc.map((f) => f.freq_hz as number) }) && (await weakMatchHolds(cs, xid, ids[i]))) {
           siteMatch[i] = xid;
           break;
@@ -209,7 +230,7 @@ export async function matchShare(db: Db, obs: Observation, from: ShareFrom = own
         const nc = neighbourClaim(obs.system.type, ids[i], n, region);
         const hit = nc && (await lookupClaims(cs, [nc], "site"))[0];
         const site = hit ? await cs.get("site", hit.id) : null;
-        const other = site ? await resolve(db, site.system_id as string) : null;
+        const other = site ? await cs.resolve(site.system_id as string) : null;
         if (other && other !== m.systemId) m.mergeWith.set(other, { why: `its site ${n.rfss}-${n.site} is announced as a neighbour by site ${ids[i].rfss}-${ids[i].site} of this one`, decisive: true });
       }
     }
@@ -259,7 +280,10 @@ export async function applyShare(db: Db, obs: Observation, observationId: string
 
   // ── its sites ──
   const sys = systemId;
-  const sitesNow = await cs.query("site", "system_id = ?", [sys], (r) => r.system_id === sys);
+  const sitesNow = await cs.by("site", "system_id", [sys]);
+  const known = [...siteMatch, ...sitesNow.map((x) => x.id)].filter(Boolean);
+  await cs.by("freq", "site_id", known);
+  await cs.by("neighbour", "site_id", known);
   const siteIds: string[] = [];
   for (const [i, s] of obs.system.sites.entries()) {
     const id = ids[i];
@@ -284,7 +308,7 @@ export async function applyShare(db: Db, obs: Observation, observationId: string
     await claim(cs, siteClaims(type, id, s.controlChannelsHz, region), "site", siteId);
 
     // Frequencies: control channels, and voice channels granted (or in the config).
-    const freqs = await cs.query("freq", "site_id = ?", [siteId], (r) => r.site_id === siteId);
+    const freqs = await cs.by("freq", "site_id", [siteId]);
     const use = async (hz: number, kind: "control" | "voice", grants = 0) => {
       const f = raster(hz);
       let row = freqs.find((x) => x.freq_hz === f && x.use === kind);
@@ -308,7 +332,7 @@ export async function applyShare(db: Db, obs: Observation, observationId: string
         const hit = (await lookupClaims(cs, [nc], "site"))[0];
         if (hit) {
           nb = await cs.get("site", hit.id);
-          const nbSys = nb ? await resolve(db, nb.system_id as string) : null;
+          const nbSys = nb ? await cs.resolve(nb.system_id as string) : null;
           if (nbSys && nbSys !== sys) {
             // Announced as a neighbour with the same identity: the same system (or the same network).
             if (ownNeighbour(id, n)) evidence(nbSys, `its site ${n.rfss}-${n.site} is announced as a neighbour by site ${id.rfss}-${id.site} of this one`, true);
@@ -331,15 +355,14 @@ export async function applyShare(db: Db, obs: Observation, observationId: string
       }
       if (nb && nb.id !== siteId) {
         const nbId = nb.id as string;
-        const links = await cs.query("neighbour", "site_id = ? AND neighbour_id = ?", [siteId, nbId], (r) => r.site_id === siteId && r.neighbour_id === nbId);
-        const link = links[0] ?? (await cs.create("neighbour", { site_id: siteId, neighbour_id: nbId, first_heard: now, last_heard: now }));
+        const link = (await cs.by("neighbour", "site_id", [siteId])).find((r) => r.neighbour_id === nbId) ?? (await cs.create("neighbour", { site_id: siteId, neighbour_id: nbId, first_heard: now, last_heard: now }));
         await cs.stat("neighbour", link.id as string, { last_heard: now });
       }
     }
   }
 
   // ── its licenses: heard on the air, and the config's ──
-  const lic = await cs.query("license", "system_id = ?", [sys], (r) => r.system_id === sys);
+  const lic = await cs.by("license", "system_id", [sys]);
   const license = async (hz: number, callSign: string, name: string, source: "air" | "user" | "lookup") => {
     const f = raster(hz);
     const have = lic.find((x) => x.freq_hz === f);
@@ -360,11 +383,11 @@ export async function applyShare(db: Db, obs: Observation, observationId: string
   for (const [k, v] of Object.entries(obs.system.fcc ?? {})) await license(Number(k), v.callSign, v.name ?? "", v.from ?? "user");
 
   // ── names, and talkgroups ──
-  const tgs = await cs.query("talkgroup", "system_id = ?", [sys], (r) => r.system_id === sys);
+  const tgs = await cs.by("talkgroup", "system_id", [sys]);
   const byNumber = new Map(tgs.map((t) => [t.number as number, t]));
   const names = await NameIndex.load(cs, [sys, ...siteIds, ...tgs.map((t) => t.id as string)]);
   // What the recorder had when it imported (only changes from it count).
-  const base = obs.directory && (await resolve(db, obs.directory.id)) === sys ? await valuesAt(db, sys, obs.directory.rev) : null;
+  const base = obs.directory && (await cs.resolve(obs.directory.id)) === sys ? await valuesAt(db, sys, obs.directory.rev) : null;
   const echo = (id: string, field: string, v: string) => base !== null && String(base.get(id)?.[field] ?? "") === v;
   // A value the recorder took from here backs nothing, linked or not.
   const say = async (kind: KindName, id: string, field: string, v: string | undefined, from: Source = "user") => {

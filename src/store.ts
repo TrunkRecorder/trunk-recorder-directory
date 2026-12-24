@@ -5,10 +5,13 @@
 // without its before.
 //
 // A ChangeSet reads through to the database and keeps what it changed in
-// memory, so later reads in the same change set see its own writes. Evidence
+// memory, so later reads in the same change set see its own writes. What it
+// has read it doesn't ask for again, and it reads many at once (`load`, `by`):
+// each query is a round trip to D1, so code that goes over a system's sites or
+// talkgroups reads them all first, then finds each in memory. Evidence
 // counters (`stats`: heard counts, first/last heard) change without revisions.
 
-import { type Db, type Row, type Stmt, insertRows } from "./db.ts";
+import { type Db, type Row, type Stmt, IN_LIST, insertRows, list, updateRows } from "./db.ts";
 import { newId, type IdKind } from "./ids.ts";
 
 interface Kind {
@@ -70,6 +73,10 @@ export class ChangeSet {
   private rows = new Map<string, Row | null>();
   /** kind:id of rows as they were in the database (to know insert vs update). */
   private stored = new Map<string, Row | null>();
+  /** kind.column → what's been read by that column, and the IDs with (or once with) each value. */
+  private indexes = new Map<string, { kind: KindName; column: string; read: Set<unknown>; ids: Map<unknown, Set<string>> }>();
+  /** IDs made here: nothing in the database has them yet. */
+  private made = new Set<unknown>();
   readonly revisions: Revision[] = [];
   private stats: Stmt[] = [];
   /** Systems whose version this change set makes. */
@@ -86,41 +93,88 @@ export class ChangeSet {
 
   private k = (kind: string, id: string) => `${kind}:${id}`;
 
+  /** `r` is record `id` now: kept, and found by its columns. */
+  private put(kind: KindName, id: string, r: Row | null) {
+    this.rows.set(this.k(kind, id), r);
+    if (r) for (const x of this.indexes.values()) if (x.kind === kind) this.index(x, id, r);
+  }
+
+  private index(x: { column: string; ids: Map<unknown, Set<string>> }, id: string, r: Row) {
+    const ids = x.ids.get(r[x.column]);
+    if (ids) ids.add(id);
+    else x.ids.set(r[x.column], new Set([id]));
+  }
+
   /** A record as it is now (its own changes in), or null. */
   async get(kind: KindName, id: string): Promise<Row | null> {
-    const key = this.k(kind, id);
-    if (this.rows.has(key)) return this.rows.get(key) ?? null;
+    return this.rows.get(this.k(kind, id)) ?? (await this.load(kind, [id]))[0] ?? null;
+  }
+
+  /** Records by their IDs, as they are now (those there are). Read at once: getting one after is from memory. */
+  async load(kind: KindName, ids: string[]): Promise<Row[]> {
     const t = KINDS[kind];
-    const r = (await this.db.all(`SELECT * FROM ${t.table} WHERE ${t.key} = ?`, [id]))[0] ?? null;
-    this.stored.set(key, r);
-    this.rows.set(key, r ? { ...r } : null);
-    return this.rows.get(key) ?? null;
+    const want = [...new Set(ids)];
+    const unread = want.filter((id) => !this.rows.has(this.k(kind, id)) && !this.made.has(id));
+    if (unread.length) {
+      this.adopt(kind, await this.db.all(`SELECT * FROM ${t.table} WHERE ${t.key} ${IN_LIST}`, [list(unread)]));
+      // (Not there: known, too.)
+      for (const id of unread) {
+        const key = this.k(kind, id);
+        if (this.rows.has(key)) continue;
+        this.stored.set(key, null);
+        this.rows.set(key, null);
+      }
+    }
+    return want.flatMap((id) => {
+      const r = this.rows.get(this.k(kind, id));
+      return r ? [r] : [];
+    });
   }
 
   /**
-   * Records of `kind` matching `where` (SQL) as they are now: the database's,
-   * with this change set's changes in, and its new ones that `pred` (the same
-   * test, in code) takes.
+   * Records of `kind` whose `column` is one of `values`, as they are now: the
+   * database's, with this change set's changes in, and its new ones. Each
+   * value is read once, all those not read yet in one query: ask for many at
+   * once first, then for each.
    */
-  async query(kind: KindName, where: string, params: unknown[], pred: (r: Row) => boolean): Promise<Row[]> {
+  async by(kind: KindName, column: string, values: unknown[]): Promise<Row[]> {
     const t = KINDS[kind];
-    const fromDb = await this.db.all(`SELECT * FROM ${t.table} WHERE ${where}`, params);
-    const out: Row[] = [];
-    const seen = new Set<string>();
-    for (const r of fromDb) {
-      const key = this.k(kind, r[t.key] as string);
-      seen.add(key);
-      if (!this.rows.has(key)) {
-        this.stored.set(key, r);
-        this.rows.set(key, { ...r });
-      }
-      const now = this.rows.get(key);
-      if (now && pred(now)) out.push(now);
+    if (!t.fields.includes(column)) throw new Error(`${kind}.${column} isn't a revisioned field`);
+    const name = `${kind}.${column}`;
+    let x = this.indexes.get(name);
+    if (!x) {
+      x = { kind, column, read: new Set(), ids: new Map() };
+      this.indexes.set(name, x);
+      for (const [key, r] of this.rows) if (r && key.startsWith(`${kind}:`)) this.index(x, r[t.key] as string, r);
     }
-    for (const [key, r] of this.rows) {
-      if (!seen.has(key) && key.startsWith(`${kind}:`) && r && pred(r)) out.push(r);
+    const { read, ids } = x;
+    const want = [...new Set(values)];
+    const unread = want.filter((v) => !read.has(v) && !this.made.has(v));
+    if (unread.length) {
+      this.adopt(kind, await this.db.all(`SELECT * FROM ${t.table} WHERE ${column} ${IN_LIST}`, [list(unread)]));
+      for (const v of unread) read.add(v);
     }
-    return out;
+    // (One whose column changed since is found by what it is now.)
+    return want.flatMap((v) => [...(ids.get(v) ?? [])].flatMap((id) => {
+      const r = this.rows.get(this.k(kind, id));
+      return r && r[column] === v ? [r] : [];
+    }));
+  }
+
+  /** Follow redirects (a merged record's ID) to the record now. */
+  async resolve(id: string): Promise<string> {
+    return (await this.resolveAll([id]))[0];
+  }
+
+  /** Each of `ids`, its redirects followed: all of them a step at a time. */
+  async resolveAll(ids: string[]): Promise<string[]> {
+    let now = ids;
+    for (let i = 0; i < 8; i++) {
+      const to = new Map((await this.load("redirect", now)).map((r) => [r.id as string, r.new_id as string]));
+      if (!to.size) break;
+      now = now.map((id) => to.get(id) ?? id);
+    }
+    return now;
   }
 
   /** The system a record (by its ID's kind) is of, or null. */
@@ -134,13 +188,13 @@ export class ChangeSet {
   }
 
   /** Take rows read from the database (in bulk) as this change set's to work on. Returns them as they are now. */
-  adopt(kind: KindName, rows: Row[]): Row[] {
+  private adopt(kind: KindName, rows: Row[]): Row[] {
     const t = KINDS[kind];
     return rows.flatMap((r) => {
       const key = this.k(kind, r[t.key] as string);
       if (!this.rows.has(key)) {
         this.stored.set(key, r);
-        this.rows.set(key, { ...r });
+        this.put(kind, r[t.key] as string, { ...r });
       }
       const now = this.rows.get(key);
       return now ? [now] : [];
@@ -157,10 +211,11 @@ export class ChangeSet {
   async create(kind: KindName, row: Row): Promise<Row> {
     const t = KINDS[kind];
     const id = (row[t.key] as string) ?? newId(t.prefix!);
+    if (row[t.key] == null) this.made.add(id);
     const r = { ...row, [t.key]: id };
     const key = this.k(kind, id);
     if (!this.stored.has(key)) this.stored.set(key, null);
-    this.rows.set(key, r);
+    this.put(kind, id, r);
     this.revisions.push({ kind, id, field: "*", before: null, after: r });
     await this.touch(kind, r);
     return r;
@@ -177,6 +232,7 @@ export class ChangeSet {
     await this.touch(kind, r);
     this.revisions.push({ kind, id, field, before: r[field] ?? null, after: value ?? null });
     r[field] = value;
+    this.put(kind, id, r);
     await this.touch(kind, r);
   }
 
@@ -194,7 +250,7 @@ export class ChangeSet {
     const t = KINDS[kind];
     const id = row[t.key] as string;
     if (await this.get(kind, id)) return;
-    this.rows.set(this.k(kind, id), { ...row });
+    this.put(kind, id, { ...row });
     this.revisions.push({ kind, id, field: "*", before: null, after: row });
     await this.touch(kind, row);
   }
@@ -232,7 +288,8 @@ export class ChangeSet {
         params: [this.id, this.at, i.actorKind, i.actorId, i.kind, i.observationId ?? null, i.revertsId ?? null, i.note ?? ""],
       });
     }
-    // New rows, as multi-row INSERTs by table and column set.
+    // New rows, as multi-row INSERTs by table and column set; changed ones, as multi-row UPDATEs by the columns changed.
+    const updates = new Map<string, { table: string; key: string; cols: string[]; rows: unknown[][] }>();
     const inserts = new Map<string, { table: string; cols: string[]; rows: unknown[][] }>();
     for (const [key, now] of this.rows) {
       const [kind, ...rest] = key.split(":");
@@ -248,9 +305,14 @@ export class ChangeSet {
         inserts.set(g, e);
       } else if (now && was) {
         const cols = Object.keys(now).filter((c) => c !== t.key && !same(now[c], was[c]));
-        if (cols.length) stmts.push({ sql: `UPDATE ${t.table} SET ${cols.map((c) => `${c} = ?`).join(", ")} WHERE ${t.key} = ?`, params: [...cols.map((c) => now[c] ?? null), id] });
+        if (!cols.length) continue;
+        const g = `${t.table}(${cols.sort().join(",")})`;
+        const e = updates.get(g) ?? { table: t.table, key: t.key, cols, rows: [] };
+        e.rows.push([id, ...cols.map((c) => now[c] ?? null)]);
+        updates.set(g, e);
       }
     }
+    for (const e of updates.values()) stmts.push(...updateRows(e.table, e.key, e.cols, e.rows));
     for (const e of inserts.values()) stmts.push(...insertRows(e.table, e.cols, e.rows));
     stmts.push(
       ...insertRows(

@@ -3,7 +3,7 @@
 // shared system's sites (place.ts), the map's licensed layer (explore.ts) and
 // a system known only by its license (licensed.ts) all read, one way.
 
-import { type Db, marks } from "./db.ts";
+import { type Db, IN_LIST, list } from "./db.ts";
 
 export interface FccRow {
   call_sign: string;
@@ -29,12 +29,12 @@ export const BASE = "class_station_code LIKE 'FB%' AND +license_status = 'A'";
 /** The stations of call signs `callSigns` (at most 50). */
 export async function rowsOf(fcc: Db, callSigns: string[]): Promise<FccRow[]> {
   const some = [...new Set(callSigns)].slice(0, 50);
-  return some.length ? fcc.all<FccRow>(`SELECT ${COLS} FROM transmitter WHERE call_sign IN (${marks(some.length)}) AND ${BASE} ORDER BY freq_center_hz`, some) : [];
+  return some.length ? fcc.all<FccRow>(`SELECT ${COLS} FROM transmitter WHERE call_sign ${IN_LIST} AND ${BASE} ORDER BY freq_center_hz`, [list(some)]) : [];
 }
 
-/** The stations licensed within `halfHz` of `hz`. */
-export function rowsOn(fcc: Db, hz: number, halfHz: number): Promise<FccRow[]> {
-  return fcc.all<FccRow>(`SELECT ${COLS} FROM transmitter WHERE freq_center_hz BETWEEN ? AND ? AND ${BASE}`, [hz - halfHz, hz + halfHz]);
+/** The stations licensed within `halfHz` of each of `freqs`. (CROSS JOIN: each frequency, then the index; never the whole table for each.) */
+export function rowsOn(fcc: Db, freqs: number[], halfHz: number): Promise<FccRow[]> {
+  return fcc.all<FccRow>(`SELECT ${COLS} FROM json_each(?) f CROSS JOIN transmitter WHERE freq_center_hz BETWEEN f.value - ? AND f.value + ? AND ${BASE}`, [list(freqs), halfHz, halfHz]);
 }
 
 /** An active license with no station listed (ArgusRF's unsited_license): a mobile-only one, or a state's 700 MHz State License (SL). */

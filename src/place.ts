@@ -17,7 +17,7 @@
 // spots far apart (a channel reused across a state) are ambiguous: the site
 // isn't placed, and placements says why.
 
-import { type Db, type Row, insertRows, marks } from "./db.ts";
+import { type Db, type Row, IN_LIST, insertRows, list } from "./db.ts";
 import { type FccRow, rowsOf, rowsOn, spotKey } from "./stations.ts";
 import { cellOf, distanceKm, regionOf } from "./geo.ts";
 import type { Observation } from "./observation.ts";
@@ -31,6 +31,8 @@ const CLUSTER_KM = 60;
 /** Placed again after this long (licenses change), or when its frequencies do. */
 const REPLACE_MS = 30 * 24 * 3600_000;
 const MAX_FREQS = 40;
+/** Queries for sites' frequencies at once. */
+const AT_ONCE = 4;
 
 export interface Transmitter {
   callSign: string;
@@ -93,16 +95,32 @@ export function choose(rows: FccRow[], control: number[], all: number[], known: 
 }
 
 /**
- * A site's transmitters: the licensed spots on its frequencies (`control`
+ * Each site's transmitters: the licensed spots on its frequencies (`control`
  * its control channels, `all` every frequency it uses), by the system's call
  * signs (`byCall`: their rows; `callSigns`) and every base station on its
  * frequencies. Placing a system, and finding the region a share is from, both
  * ask this.
  */
-export async function locate(fcc: Db, control: number[], all: number[], byCall: FccRow[], callSigns: string[]): Promise<ReturnType<typeof choose>> {
-  const rows = byCall.slice();
-  for (const f of all.slice(0, MAX_FREQS)) rows.push(...(await rowsOn(fcc, f, HALF_CHANNEL)));
-  return choose(rows, control, all, new Set(callSigns));
+async function locate(fcc: Db, sites: { control: number[]; all: number[] }[], byCall: FccRow[], callSigns: string[]): Promise<ReturnType<typeof choose>[]> {
+  // Sites read together, up to MAX_FREQS frequencies a query: each is hundreds of rows.
+  const groups: { sites: typeof sites; freqs: Set<number> }[] = [];
+  for (const s of sites) {
+    const mine = s.all.slice(0, MAX_FREQS);
+    let g = groups.at(-1);
+    if (!g || new Set([...g.freqs, ...mine]).size > MAX_FREQS) groups.push((g = { sites: [], freqs: new Set() }));
+    g.sites.push(s);
+    for (const f of mine) g.freqs.add(f);
+  }
+  const known = new Set(callSigns);
+  const out: ReturnType<typeof choose>[] = [];
+  for (let i = 0; i < groups.length; i += AT_ONCE) {
+    const some = await Promise.all(groups.slice(i, i + AT_ONCE).map(async (g) => {
+      const rows = [...byCall, ...(await rowsOn(fcc, [...g.freqs], HALF_CHANNEL))];
+      return g.sites.map((s) => choose(rows, s.control, s.all, known));
+    }));
+    out.push(...some.flat());
+  }
+  return out;
 }
 
 /**
@@ -121,11 +139,12 @@ export async function shareTowers(fcc: Db, obs: Observation): Promise<{ region: 
   const byCall = await rowsOf(fcc, own);
   const at: [number, number][] = [];
   const found = new Set(own);
-  for (const site of obs.system.sites) {
+  const sites = obs.system.sites.flatMap((site) => {
     const control = site.controlChannelsHz.map(raster);
     const all = [...new Set([...control, ...(site.voiceChannelsHz ?? []).map(raster), ...(site.heard?.voice ?? []).map((v) => raster(v.freqHz))])];
-    if (!control.length) continue;
-    const r = await locate(fcc, control, all, byCall, own);
+    return control.length ? [{ control, all }] : [];
+  });
+  for (const r of await locate(fcc, sites, byCall, own)) {
     for (const t of r.transmitters) {
       at.push([t.lat, t.lon]);
       found.add(t.callSign);
@@ -152,15 +171,16 @@ export async function placeSystem(db: Db, fcc: Db, places: Places, systemId: str
   const type = ((await db.all<Row>("SELECT type FROM systems WHERE id = ?", [systemId]))[0]?.type as string) ?? "";
   if (!sites.length) return out;
   const ids = sites.map((s) => s.id as string);
-  const freqRows = await db.all<{ site_id: string; freq_hz: number; use: string }>(`SELECT site_id, freq_hz, use FROM site_freqs WHERE site_id IN (${marks(ids.length)})`, ids);
-  const was = new Map((await db.all<Row>(`SELECT * FROM placements WHERE site_id IN (${marks(ids.length)})`, ids)).map((p) => [p.site_id as string, p]));
-  const licenses = await db.all<Row>("SELECT id, freq_hz, call_sign, name, source FROM fcc_licenses WHERE system_id = ?", [systemId]);
+  const freqRows = await db.all<{ site_id: string; freq_hz: number; use: string }>(`SELECT site_id, freq_hz, use FROM site_freqs WHERE site_id ${IN_LIST}`, [list(ids)]);
+  const was = new Map((await db.all<Row>(`SELECT * FROM placements WHERE site_id ${IN_LIST}`, [list(ids)])).map((p) => [p.site_id as string, p]));
+  const cs = new ChangeSet(db, { actorKind: "system", actorId: "fcc", kind: "edit", note: "placed from FCC licenses" }, now);
+  const licenses = await cs.by("license", "system_id", [systemId]);
   const callSigns = [...new Set(licenses.map((l) => l.call_sign as string))].slice(0, 50);
   const byCall = await rowsOf(fcc, callSigns);
 
-  const cs = new ChangeSet(db, { actorKind: "system", actorId: "fcc", kind: "edit", note: "placed from FCC licenses" }, now);
   const stmts: { sql: string; params: unknown[] }[] = [];
   const placed: { lat: number; lon: number }[] = [];
+  const todo: { s: Row; control: number[]; all: number[]; key: string }[] = [];
   for (const s of sites) {
     const id = s.id as string;
     const mine = freqRows.filter((f) => f.site_id === id);
@@ -172,8 +192,15 @@ export async function placeSystem(db: Db, fcc: Db, places: Places, systemId: str
       if (s.lat != null) placed.push({ lat: s.lat as number, lon: s.lon as number });
       continue;
     }
-    if (!control.length) continue;
-    const r = await locate(fcc, control, all, byCall, callSigns);
+    if (control.length) todo.push({ s, control, all, key });
+  }
+  const found = await locate(fcc, todo, byCall, callSigns);
+  // What's changed below, read at once: the sites, and their towers' call signs' claims.
+  await cs.load("site", todo.map((t) => t.s.id as string));
+  await cs.by("claim", "key", found.flatMap((r) => r.transmitters.flatMap((t) => callSignClaim(type, t.callSign)?.store ?? [])));
+  for (const [i, { s, key }] of todo.entries()) {
+    const id = s.id as string;
+    const r = found[i];
     const method = r.transmitters.some((t) => callSigns.includes(t.callSign)) ? "call_sign" : "fingerprint";
     stmts.push({ sql: "DELETE FROM site_transmitters WHERE site_id = ?", params: [id] });
     stmts.push({ sql: "INSERT OR REPLACE INTO placements (site_id, at, method, note, freqs) VALUES (?, ?, ?, ?, ?)", params: [id, now, r.transmitters.length ? method : "none", r.note, key] });
@@ -210,7 +237,6 @@ export async function placeSystem(db: Db, fcc: Db, places: Places, systemId: str
         licenses.push(await cs.create("license", { system_id: systemId, freq_hz: f, call_sign: t.callSign, name: t.licensee, source: "lookup" }));
       } else if (have.call_sign === t.callSign && !have.name && t.licensee) {
         await cs.set("license", have.id as string, "name", t.licensee);
-        have.name = t.licensee;
       }
     }
   }

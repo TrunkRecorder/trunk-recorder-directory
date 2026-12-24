@@ -2,8 +2,9 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { insertRows, lit, MAX_SQL } from "../src/db.ts";
-import { sqlite } from "../src/sqlite.ts";
+import { IN_LIST, insertRows, lit, MAX_SQL, updateRows } from "../src/db.ts";
+import { fccSqlite, sqlite } from "../src/sqlite.ts";
+import { BASE } from "../src/stations.ts";
 import { ChangeSet } from "../src/store.ts";
 
 const actor = { actorKind: "admin" as const, actorId: "test", kind: "edit" as const };
@@ -34,7 +35,7 @@ test("reads see the change set's own writes; queries mix its new rows with the d
   await a.commit();
   const b = new ChangeSet(db, actor);
   await b.create("talkgroup", { system_id: s.id, number: 2, alpha: "two", status: "active" });
-  const all = await b.query("talkgroup", "system_id = ?", [s.id], (r) => r.system_id === s.id);
+  const all = await b.by("talkgroup", "system_id", [s.id]);
   assert.deepEqual(all.map((t) => t.number).sort(), [1, 2]);
   const one = all.find((t) => t.number === 1)!;
   await b.set("talkgroup", one.id as string, "alpha", "uno");
@@ -145,4 +146,60 @@ test("a commit is all or nothing", async () => {
   await assert.rejects(cs.commit());
   assert.equal((await db.all("SELECT * FROM systems")).length, 0);
   assert.equal((await db.all("SELECT * FROM revisions")).length, 0);
+});
+
+test("records are read by a column once, many at a time, and found as they are now", async () => {
+  const db = sqlite();
+  const a = new ChangeSet(db, actor);
+  const [x, y] = [await system(a), await system(a)];
+  for (let i = 0; i < 300; i++) await a.create("site", { system_id: i % 2 ? x.id : y.id, name: `s${i}`, status: "heard" });
+  await a.commit();
+  let asked = 0;
+  const b = new ChangeSet({ all: (s, p) => (asked++, db.all(s, p)), batch: (s) => db.batch(s) }, actor);
+  assert.equal((await b.by("site", "system_id", [x.id, y.id, "sys_nope"])).length, 300);
+  const [site] = await b.by("site", "system_id", [x.id]);
+  assert.deepEqual(await b.by("site", "system_id", ["sys_nope"]), []);
+  assert.equal((await b.get("site", site.id as string))!.name, site.name);
+  assert.equal(asked, 1, "all of it in one query");
+  // Moved: found where it is, not where it was; removed: not found.
+  await b.set("site", site.id as string, "system_id", y.id);
+  assert.equal((await b.by("site", "system_id", [x.id])).length, 149);
+  assert.equal((await b.by("site", "system_id", [y.id])).length, 151);
+  await b.remove("site", site.id as string);
+  assert.equal((await b.by("site", "system_id", [y.id])).length, 150);
+  // More than D1 binds, by ID, and one that isn't there.
+  const c = new ChangeSet(db, actor);
+  const ids = (await db.all<any>("SELECT id FROM sites")).map((r) => r.id);
+  assert.equal((await c.load("site", [...ids, "site_nope"])).length, 300);
+});
+
+test("changed rows are written together, each with its own values and types", async () => {
+  const db = sqlite();
+  const a = new ChangeSet(db, actor);
+  const s = await system(a);
+  const sites = [];
+  for (let i = 0; i < 1200; i++) sites.push(await a.create("site", { system_id: s.id, name: "", rfss: 1, site: i, status: "heard" }));
+  await a.commit();
+  const nasty = ["it's", 'a "quote"', "emoji 📻\nline", ""];
+  const b = new ChangeSet(db, actor);
+  for (const [i, x] of sites.entries()) {
+    await b.set("site", x.id as string, "name", nasty[i % 4]);
+    await b.set("site", x.id as string, "lat", i % 3 ? 38.12345 + i : null);
+    await b.set("site", x.id as string, "rfss", i % 2 ? null : 7);
+  }
+  await b.commit();
+  const got = await db.all<any>("SELECT *, typeof(rfss) AS t, typeof(lat) AS l FROM sites ORDER BY site");
+  for (const [i, r] of got.entries()) {
+    assert.deepEqual([r.name, r.lat, r.rfss, r.site, r.status], [nasty[i % 4], i % 3 ? 38.12345 + i : null, i % 2 ? null : 7, i, "heard"]);
+    assert.deepEqual([r.t, r.l], [i % 2 ? "null" : "integer", i % 3 ? "real" : "null"]);
+  }
+});
+
+test("what's read and written many at a time goes by an index, never the whole table", () => {
+  const { raw } = sqlite();
+  const plan = (db: typeof raw, sql: string, ...p: unknown[]) => (db.prepare(`EXPLAIN QUERY PLAN ${sql}`).all(...p) as { detail: string }[]).map((r) => r.detail).join("; ");
+  for (const [t, c] of [["claims", "key"], ["claims", "record_id"], ["sites", "id"], ["sites", "system_id"], ["site_freqs", "site_id"], ["site_neighbours", "site_id"], ["talkgroups", "system_id"], ["candidates", "record_id"], ["supporters", "candidate_id"], ["locks", "record_id"], ["redirects", "id"]])
+    assert.match(plan(raw, `SELECT * FROM ${t} WHERE ${c} ${IN_LIST}`, "[]"), new RegExp(`SEARCH ${t} USING INDEX`), `${t}.${c}`);
+  assert.match(plan(raw, updateRows("site_freqs", "id", ["grants"], [["x", 1]])[0].sql, "[]"), /SCAN j.*SEARCH site_freqs USING (COVERING )?INDEX/);
+  assert.match(plan(fccSqlite().raw, `SELECT * FROM json_each(?) f CROSS JOIN transmitter WHERE freq_center_hz BETWEEN f.value - ? AND f.value + ? AND ${BASE}`, "[]", 1, 1), /SCAN f.*SEARCH transmitter USING INDEX idx_tx_center/);
 });

@@ -3,7 +3,7 @@
 // (What's near a place: explore.ts. A system known only by its license, in
 // these same terms: licensed.ts.)
 
-import { type Db, type Row, first, marks } from "./db.ts";
+import { type Db, type Row, IN_LIST, first, list, marks } from "./db.ts";
 import { resolve } from "./share.ts";
 
 export interface SiteView {
@@ -80,8 +80,8 @@ async function current(db: Db, id: string): Promise<Records> {
   const sites = await db.all("SELECT * FROM sites WHERE system_id = ?", [id]);
   put("site", sites);
   const sids = sites.map((s) => s.id);
-  put("freq", sids.length ? await db.all(`SELECT * FROM site_freqs WHERE site_id IN (${marks(sids.length)})`, sids) : []);
-  put("neighbour", sids.length ? await db.all(`SELECT * FROM site_neighbours WHERE site_id IN (${marks(sids.length)})`, sids) : []);
+  put("freq", sids.length ? await db.all(`SELECT * FROM site_freqs WHERE site_id ${IN_LIST}`, [list(sids)]) : []);
+  put("neighbour", sids.length ? await db.all(`SELECT * FROM site_neighbours WHERE site_id ${IN_LIST}`, [list(sids)]) : []);
   put("talkgroup", await db.all("SELECT * FROM talkgroups WHERE system_id = ?", [id]));
   put("license", await db.all("SELECT * FROM fcc_licenses WHERE system_id = ?", [id]));
   return out;

@@ -58,7 +58,25 @@ export function insertRows(table: string, cols: string[], rows: unknown[][], tai
   return out;
 }
 
-/** `?, ?, ?` for an IN list. */
+/**
+ * `column IN_LIST`, its one parameter `list(values)`: any number of values in one query (D1 binds at
+ * most 100 parameters a statement, and each query is a round trip).
+ */
+export const IN_LIST = "IN (SELECT value FROM json_each(?))";
+export const list = (values: Iterable<unknown>) => JSON.stringify([...new Set(values)]);
+
+/** Rows an UPDATE takes at once (its one parameter stays well under D1's 2 MB). */
+const UPDATE_ROWS = 500;
+
+/** Set `cols` of the rows of `table` with these keys, each to its own values (`[key, ...values]`), as few statements as fit. */
+export function updateRows(table: string, key: string, cols: string[], rows: unknown[][]): Stmt[] {
+  const sql = `UPDATE ${table} SET ${cols.map((c, i) => `${c} = j.value ->> ${i + 1}`).join(", ")} FROM json_each(?) j WHERE ${table}.${key} = j.value ->> 0`;
+  const out: Stmt[] = [];
+  for (let i = 0; i < rows.length; i += UPDATE_ROWS) out.push({ sql, params: [JSON.stringify(rows.slice(i, i + UPDATE_ROWS))] });
+  return out;
+}
+
+/** `?, ?, ?` for an IN list (at most 100: else [`IN_LIST`]). */
 export const marks = (n: number) => Array.from({ length: n }, () => "?").join(", ");
 
 /** D1 in the Worker. */

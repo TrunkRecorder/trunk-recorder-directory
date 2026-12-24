@@ -18,7 +18,7 @@ import { shareTowers } from "./place.ts";
 import { placeJoining } from "./twins.ts";
 import type { Places } from "./places.ts";
 import { revertActor, revertChangeset, revertSystemTo } from "./revert.ts";
-import { applyShare, matchShare, ownCallSigns, reindex, resolve, type ShareFrom } from "./share.ts";
+import { applyShare, matchShare, ownCallSigns, reindex, resolve, resolveAll, type ShareFrom } from "./share.ts";
 import { ChangeSet, type KindName, PREFIX_KIND } from "./store.ts";
 
 export const BASE = "/directory/api/v1";
@@ -410,8 +410,7 @@ async function share(env: Env, req: Request): Promise<Response> {
     }
   }
   await db.batch([{ sql: "INSERT INTO observations (id, recorder_id, at, app_version, system_id, base_rev, r2_key, status, changeset_id) VALUES (?, ?, ?, ?, ?, ?, ?, 'applied', ?)", params: [id, obs.recorder, now, obs.app, systemId, obs.directory?.rev ?? null, key, res.changesetId] }]);
-  const sites = [];
-  for (const s of res.sites) sites.push(await resolve(db, s));
+  const sites = await resolveAll(db, res.sites);
   const rev = (await first<{ rev: number }>(db, "SELECT rev FROM systems WHERE id = ?", [systemId]))?.rev ?? res.rev;
   return json({ observation: id, system: systemId, rev, sites, created: res.created, merged }, 201);
 }

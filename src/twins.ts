@@ -16,7 +16,7 @@
 // docs/design.md, "Identifiers".
 
 import { type ClaimKeys, systemClaim } from "./claims.ts";
-import { type Db, type Row, marks } from "./db.ts";
+import { type Db, type Row, IN_LIST, list } from "./db.ts";
 import { cellOf, distanceKm, regionOf } from "./geo.ts";
 import { keeper, mergeSiteTwins, mergeSystems } from "./merge.ts";
 import { placeSystem } from "./place.ts";
@@ -49,8 +49,10 @@ const differs = (a: unknown, b: unknown) => a != null && b != null && a !== b;
 const disagree = (a: Sys, b: Sys) => differs(a.wacn, b.wacn) || differs(a.sys_id, b.sys_id);
 const sameIdentity = (a: Sys, b: Sys) => a.sys_id != null && a.sys_id === b.sys_id && a.wacn === b.wacn;
 
-async function towers(db: Db, systemId: string): Promise<{ lat: number; lon: number }[]> {
-  return db.all("SELECT DISTINCT x.lat, x.lon FROM site_transmitters x JOIN sites s ON s.id = x.site_id WHERE s.system_id = ?", [systemId]);
+/** The licensed towers of each of these systems. */
+async function towers(db: Db, systemIds: string[]): Promise<(system: string) => { lat: number; lon: number }[]> {
+  const rows = await db.all<{ system: string; lat: number; lon: number }>(`SELECT DISTINCT s.system_id AS system, x.lat, x.lon FROM site_transmitters x JOIN sites s ON s.id = x.site_id WHERE s.system_id ${IN_LIST}`, [list(systemIds)]);
+  return (system) => rows.filter((r) => r.system === system);
 }
 
 /** Other active systems that are system `systemId`, each with why. Keeps its licensees and claims up to date. */
@@ -59,7 +61,7 @@ export async function twinsOf(db: Db, systemId: string, now: number): Promise<{ 
   if (!me) return [];
   const out = new Map<string, string>();
   const take = async (ids: string[], why: string) => {
-    const rows = ids.length ? await db.all<Sys & { status: string }>(`SELECT id, type, wacn, sys_id, status FROM systems WHERE id IN (${marks(ids.length)})`, ids) : [];
+    const rows = ids.length ? await db.all<Sys & { status: string }>(`SELECT id, type, wacn, sys_id, status FROM systems WHERE id ${IN_LIST}`, [list(ids)]) : [];
     for (const o of rows) if (o.id !== me.id && o.status === "active" && o.type === me.type && !disagree(me, o) && !out.has(o.id)) out.set(o.id, why);
   };
 
@@ -74,7 +76,7 @@ export async function twinsOf(db: Db, systemId: string, now: number): Promise<{ 
   await take(sameTower.map((r) => r.id), "its licensed towers are this one's");
 
   // Its weak identity where its towers are, and around.
-  const mine = await towers(db, systemId);
+  const mine = (await towers(db, [systemId]))(systemId);
   const claims = [...new Set(mine.map((t) => regionOf(cellOf(t.lat, t.lon))))]
     .map((r) => systemClaim(me.type, { wacn: me.wacn ?? undefined, sysId: me.sys_id ?? undefined }, r))
     .filter((c): c is ClaimKeys => !!c && c.store[0].includes("@"));
@@ -100,9 +102,10 @@ export async function twinsOf(db: Db, systemId: string, now: number): Promise<{ 
   if (keys.length) {
     const others = await db.all<Sys & { key: string }>(
       `SELECT y.id, y.type, y.wacn, y.sys_id, l.key FROM system_licensees l JOIN systems y ON y.id = l.system_id
-        WHERE l.key IN (${marks(keys.length)}) AND l.system_id != ? AND y.status = 'active' AND y.type = ?`,
-      [...keys, systemId, me.type],
+        WHERE l.key ${IN_LIST} AND l.system_id != ? AND y.status = 'active' AND y.type = ?`,
+      [list(keys), systemId, me.type],
     );
+    const towersOf = await towers(db, others.map((o) => o.id));
     for (const o of others) {
       if (out.has(o.id) || disagree(me, o)) continue;
       if (sameIdentity(me, o)) {
@@ -110,7 +113,7 @@ export async function twinsOf(db: Db, systemId: string, now: number): Promise<{ 
         continue;
       }
       if (me.sys_id != null && o.sys_id != null) continue;
-      const theirs = await towers(db, o.id);
+      const theirs = towersOf(o.id);
       const near = mine.some((a) => theirs.some((b) => distanceKm([a.lat, a.lon], [b.lat, b.lon]) <= NEAR_KM));
       if (near) out.set(o.id, `the same FCC licensee's towers, within ${NEAR_KM} km, and nothing on the air says otherwise`);
     }
