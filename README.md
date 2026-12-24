@@ -129,7 +129,7 @@ The FCC lookup, on `trunkrecorder.pro/api/v1/fcc`. It's open, CORS `*`, 30 looku
 
 | | |
 |---|---|
-| `POST /api/v1/fcc/identify {lat, lon, radiusM?, signals: [{freqHz, widthHz?}]}` | Who is licensed on each frequency near the point (up to 64; 1–150 km), nearest first, each call sign once; `historical` when only lapsed licenses match |
+| `POST /api/v1/fcc/identify {lat, lon, radiusM?, signals: [{freqHz, widthHz?}]}` | Who is licensed on each frequency near the point (up to 64; 1–150 km), nearest first, each call sign once; `historical` when only lapsed licenses match. The FCC database too busy to go on: `notLookedUp` lists the frequencies left (none found yet: 503 with `Retry-After`) |
 | `POST /api/v1/fcc/callsigns {callSigns: [...]}` | Who holds each active call sign (up to 64), with no location |
 | `GET /api/v1/fcc/meta` | The FCC data's date |
 

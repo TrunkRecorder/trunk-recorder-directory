@@ -3,7 +3,7 @@
 // (What's near a place: explore.ts. A system known only by its license, in
 // these same terms: licensed.ts.)
 
-import { type Db, type Row, IN_LIST, first, list, marks } from "./db.ts";
+import { type Db, type Row, IN_LIST, first, list } from "./db.ts";
 import { resolve } from "./share.ts";
 
 export interface SiteView {
@@ -204,21 +204,18 @@ export async function getTalkgroups(db: Db, id: string, opts: { rev?: number; si
   const ids = tgs.map((t) => t.id as string);
   const where = new Map<string, string[]>();
   const alts = new Map<string, { field: string; value: string; supporters: number }[]>();
-  // (45 at a time: the first query binds them twice, under D1's 100 parameters.)
-  for (let i = 0; i < ids.length; i += 45) {
-    const some = ids.slice(i, i + 45);
-    // (Including talkgroups merged into these: their heard sites are theirs.)
-    for (const r of await db.all<{ tg: string; site_id: string }>(
-      `SELECT COALESCE(t.merged_into, ts.talkgroup_id) AS tg, ts.site_id FROM talkgroup_sites ts JOIN talkgroups t ON t.id = ts.talkgroup_id
-        WHERE ts.talkgroup_id IN (${marks(some.length)}) OR t.merged_into IN (${marks(some.length)})`,
-      [...some, ...some],
-    )) where.set(r.tg, [...new Set([...(where.get(r.tg) ?? []), r.site_id])]);
-    for (const r of await db.all<{ record_id: string; field: string; value: string; n: number }>(
-      `SELECT c.record_id, c.field, c.value, COUNT(s.id) AS n FROM candidates c LEFT JOIN supporters s ON s.candidate_id = c.id AND s.void = 0
-        WHERE c.record_id IN (${marks(some.length)}) GROUP BY c.id`,
-      some,
-    )) alts.set(r.record_id, [...(alts.get(r.record_id) ?? []), { field: r.field, value: r.value, supporters: r.n }]);
-  }
+  // (Including talkgroups merged into these: their heard sites are theirs. Theirs are found first, by an
+  // index: asked as "this one or one merged into it" of the sites heard, it read every system's.)
+  for (const r of await db.all<{ tg: string; site_id: string }>(
+    `WITH ids AS (SELECT value AS id FROM json_each(?)), mine AS (SELECT id, id AS tg FROM ids UNION ALL SELECT id, merged_into FROM talkgroups WHERE merged_into IN (SELECT id FROM ids))
+     SELECT mine.tg, ts.site_id FROM mine CROSS JOIN talkgroup_sites ts ON ts.talkgroup_id = mine.id`,
+    [list(ids)],
+  )) where.set(r.tg, [...new Set([...(where.get(r.tg) ?? []), r.site_id])]);
+  for (const r of await db.all<{ record_id: string; field: string; value: string; n: number }>(
+    `SELECT c.record_id, c.field, c.value, COUNT(s.id) AS n FROM candidates c LEFT JOIN supporters s ON s.candidate_id = c.id AND s.void = 0
+      WHERE c.record_id ${IN_LIST} GROUP BY c.id`,
+    [list(ids)],
+  )) alts.set(r.record_id, [...(alts.get(r.record_id) ?? []), { field: r.field, value: r.value, supporters: r.n }]);
   let out: TalkgroupView[] = tgs.map((t) => {
     const others = (alts.get(t.id as string) ?? []).filter((a) => a.value !== t[a.field]);
     return {

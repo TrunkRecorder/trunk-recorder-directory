@@ -88,6 +88,35 @@ describe("POST /api/v1/fcc/identify", () => {
     assert.equal(body.results[0].licenses[0].callSign, "KAAA999");
   });
 
+  it("finds a wide lapsed license for a signal as wide; a channel's scan stays short", async () => {
+    raw.prepare(`INSERT INTO transmitter_inactive (source, call_sign, freq_center_hz, freq_lower_hz, freq_upper_hz, lat, lon, location_kind, location_confidence, license_status) VALUES ('uls', 'WWIDE1', 450000000, 449900000, 450100000, 38.9, -77.03, 'fixed', 'exact', 'C')`).run();
+    const at = async (widthHz: number) => ((await (await post("identify", { lat: 38.9, lon: -77.03, signals: [{ freqHz: 450_000_000, widthHz }] })).json()) as IdentifyResponse).results[0].licenses.map((l) => l.callSign);
+    assert.deepEqual(await at(200_000), ["WWIDE1"]);
+    queries = [];
+    assert.deepEqual(await at(12_500), []);
+    const [, , from, to] = queries[1] as number[];
+    assert.ok(to - from <= 35_000, `${to - from} Hz of lower edges read`);
+  });
+
+  it("a database too busy: what was found so far, and what wasn't looked up; nothing found, a 503 in plain words", async () => {
+    const overloaded = "D1_ERROR: D1 DB is overloaded. Too many resources consumed within a 10 second window.";
+    const ask = (after: number, message: string) => {
+      let n = 0;
+      const failing: Db = { all: (sql, params) => (n++ >= after ? Promise.reject(new Error(message)) : db.all(sql, params)), batch: db.batch };
+      const signals = [857_987_500, 854_237_500, 931_337_500].map((freqHz) => ({ freqHz }));
+      return handleFcc(failing, new Request("http://x/api/v1/fcc/identify", { method: "POST", body: JSON.stringify({ lat: 38.9, lon: -77.03, signals }) })).then((r) => r!);
+    };
+    const some = await ask(1, overloaded);
+    assert.equal(some.status, 200);
+    const body = (await some.json()) as IdentifyResponse;
+    assert.deepEqual([body.results.map((r) => r.freqHz), body.notLookedUp], [[857_987_500], [854_237_500, 931_337_500]]);
+    const none = await ask(0, overloaded);
+    assert.deepEqual([none.status, none.headers.get("retry-after"), await none.json()], [503, "60", { error: "the license database is busy: try again in a minute" }]);
+    assert.equal(((await (await ask(9, "")).json()) as IdentifyResponse).notLookedUp, undefined, "all of it: nothing said");
+    // Anything else wrong isn't hidden as busy.
+    await assert.rejects(ask(1, "no such table: transmitter"), /no such table/);
+  });
+
   it("defaults the radius to 50 km and clamps it to 1–150 km", async () => {
     const at = async (radiusM?: number) => ((await (await post("identify", { lat: 38.9, lon: -77.03, radiusM, signals: [{ freqHz: 857_987_500 }] })).json()) as IdentifyResponse).query.radiusM;
     assert.deepEqual([await at(), await at(10), await at(9e9)], [50_000, 1_000, 150_000]);
