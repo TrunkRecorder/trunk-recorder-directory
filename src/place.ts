@@ -13,7 +13,8 @@
 //                  are licensed at the same spot. A spot needs two or more.
 //
 // A license's spots on the frequencies within CLUSTER_KM of the best one are
-// the site's transmitters (a simulcast site has several). Two equally good
+// the site's transmitters (a simulcast site has several); of equally good ones,
+// the best is the one with the most of them that near. Two equally good
 // spots far apart (a channel reused across a state) are ambiguous: the site
 // isn't placed, and placements says why.
 
@@ -83,9 +84,17 @@ export function choose(rows: FccRow[], control: number[], all: number[], known: 
     })
     .filter((s) => s.control && (s.freqs.size >= 2 || s.mineToo));
   if (!ok.length) return { transmitters: [], note: spots.size ? "no licensed spot has its control channel and enough of its frequencies" : "no license on its frequencies" };
-  ok.sort((a, b) => b.score - a.score || a.callSign.localeCompare(b.callSign));
-  const best = ok[0];
-  const rival = ok.find((s) => s.score === best.score && distanceKm([s.lat, s.lon], [best.lat, best.lon]) > CLUSTER_KM);
+  ok.sort((a, b) => b.score - a.score || a.callSign.localeCompare(b.callSign) || a.lat - b.lat || a.lon - b.lon);
+  // Of the equally good, the one with the most of them near it: a system wider than CLUSTER_KM has towers at
+  // either edge that far apart, and which row came first said whether it was one place or two.
+  const tied = ok.filter((s) => s.score === ok[0].score);
+  const near = (a: Transmitter, b: Transmitter) => distanceKm([a.lat, a.lon], [b.lat, b.lon]) <= CLUSTER_KM;
+  let [best, most] = [tied[0], 0];
+  for (const t of tied) {
+    const n = tied.filter((x) => near(t, x)).length;
+    if (n > most) [best, most] = [t, n];
+  }
+  const rival = tied.find((s) => !near(s, best));
   if (rival) return { transmitters: [], note: `ambiguous: ${best.callSign} and ${rival.callSign} license it ${Math.round(distanceKm([rival.lat, rival.lon], [best.lat, best.lon]))} km apart` };
   // Its transmitters: the spots near the best that license nearly as much of it.
   const mine = ok.filter((s) => s.score >= best.score - 1 && distanceKm([s.lat, s.lon], [best.lat, best.lon]) <= CLUSTER_KM);
@@ -113,7 +122,9 @@ async function locate(fcc: Db, sites: { control: number[]; all: number[] }[], by
   const out: ReturnType<typeof choose>[] = [];
   // (One after another: D1 refuses a database that does too much within 10 s, and lookups share this one.)
   for (const g of groups) {
-    const rows = [...byCall, ...(await rowsOn(fcc, [...g.freqs], HALF_CHANNEL))];
+    // (In an order of their own: a database's is its index's, and changes with it.)
+    const rows = [...byCall, ...(await rowsOn(fcc, [...g.freqs], HALF_CHANNEL))]
+      .sort((a, b) => a.freq_center_hz - b.freq_center_hz || (a.call_sign < b.call_sign ? -1 : a.call_sign > b.call_sign ? 1 : 0));
     out.push(...g.sites.map((s) => choose(rows, s.control, s.all, known)));
   }
   return out;

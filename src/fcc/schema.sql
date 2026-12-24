@@ -1,5 +1,5 @@
 -- ArgusRF's FCC ULS database (the D1 database `argus`), as its ingest builds it:
--- copied from robotastic/argusrf ingest/src/db.ts (SCHEMA + INDEXES) at faeb0c8,
+-- copied from robotastic/argusrf ingest/src/db.ts (SCHEMA + INDEXES) as of its PR #5,
 -- with unsited_license (ArgusRF's unsited-licenses branch).
 -- The FCC lookup reads it; tests and local runs build a small one from this.
 -- If ArgusRF changes its schema, copy it again (test/fcc.test.ts checks the columns the lookup reads).
@@ -192,7 +192,10 @@ CREATE TABLE unsited_license (
 -- freq_lower_hz (see shared/src/query.ts), so this ordering is what makes the
 -- whole thing work without an R-tree.
 CREATE INDEX idx_tx_lower  ON transmitter(freq_lower_hz, freq_upper_hz);
-CREATE INDEX idx_tx_center ON transmitter(freq_center_hz);
+-- A channel's lookup, by centre. A channel is licensed all over the country, so
+-- the place is in the index too: rows far away are passed over without being
+-- fetched from the table (each fetch is a page read of its own).
+CREATE INDEX idx_tx_center ON transmitter(freq_center_hz, lat, lon);
 CREATE INDEX idx_tx_call   ON transmitter(call_sign);
 -- (No index on license_status: every row here is 'A', and D1 keeps no
 -- statistics, so its planner took that index for any query naming the status
@@ -201,10 +204,11 @@ CREATE INDEX idx_tx_call   ON transmitter(call_sign);
 -- "what is near me on any frequency" case.
 CREATE INDEX idx_tx_latlon ON transmitter(lat, lon);
 
--- The inactive fallback is the same bounded range scan, so it needs the same
--- money index. call/latlon are not indexed here — the inactive table is only
+-- The inactive fallback is the same two lookups, so it needs the same two
+-- frequency indexes. call/latlon are not indexed here — the inactive table is only
 -- ever reached by frequency, never browsed.
 CREATE INDEX idx_txi_lower ON transmitter_inactive(freq_lower_hz, freq_upper_hz);
+CREATE INDEX idx_txi_center ON transmitter_inactive(freq_center_hz, lat, lon);
 
 -- A state's statewide licenses (the systems directory's map lists them).
 CREATE INDEX idx_unsited_state ON unsited_license(licensee_state);
