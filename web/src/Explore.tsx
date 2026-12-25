@@ -359,14 +359,12 @@ export function ExplorePage(props: { query: URLSearchParams }) {
                 <span>{plural(sel.at.length, "tower")}</span>
                 {away(selFrom)}
                 {signal(selDbm)}
+                <Link to={`/systems/${selected}`} className="picked-more">
+                  Details
+                </Link>
               </div>
             )}
-            <div className="row">
-              <AddButton id={selected} name={sel ? nameOf(sel) : "this system"} />
-              <Link to={`/systems/${selected}`} className="picked-more">
-                Details
-              </Link>
-            </div>
+            <AddButton id={selected} name={sel ? nameOf(sel) : "this system"} wide />
           </div>
         )}
         {license && (
@@ -386,14 +384,12 @@ export function ExplorePage(props: { query: URLSearchParams }) {
               <span className="mono">{license}</span>
               {lic.length > 0 && <span>{plural(lic.length, "tower")} here</span>}
               {away(me && lic.length ? nearest(me, lic.map((l) => [l.lat, l.lon])) : null)}
-            </div>
-            <p className="picked-note">Nobody has shared this one. Add it, and Trunk Recorder Pro looks for it on its licensed frequencies.</p>
-            <div className="row">
-              <AddButton id={licensedId(license)} name={titleCase(lic[0]?.licensee ?? "") || license} licensed />
               <Link to={`/systems/${licensedId(license)}`} className="picked-more">
                 Details
               </Link>
             </div>
+            <p className="picked-note">Nobody has shared this one. Add it, and Trunk Recorder Pro looks for it on its licensed frequencies.</p>
+            <AddButton id={licensedId(license)} name={titleCase(lic[0]?.licensee ?? "") || license} licensed wide />
           </div>
         )}
 
