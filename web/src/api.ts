@@ -108,6 +108,10 @@ export const nameOf = (s: { name: string; licensee?: string }) => s.name || (s.l
 
 /** FCC licensees are in capitals: "DISTRICT OF COLUMBIA" → "District of Columbia". */
 /** Short words that are words, not initials ("CITY OF DOVER", "FIRE"): title-cased; any other short word in capitals is kept ("IPSC", "EMS", "DC"). */
+/** Four letters that can be said are a word too, most often a name ("ANNE ARUNDEL", "COOK", "POLK", "ERIE"): a vowel, and no three consonants in a row. */
+const SAYABLE = /^(?=.*[aeiouy])(?!.*[^aeiouy]{3})[a-z]{4}$/;
+/** Initials that can be said all the same. */
+const INITIALS = new Set(["nasa", "fema", "noaa", "usda", "usaf", "nypd", "lapd", "fdny", "bart", "marc", "dart", "cata", "rita"]);
 const SHORT_WORDS = new Set(["city", "town", "fire", "park", "lake", "bay", "port", "fort", "new", "east", "west", "north", "south", "area", "mesa", "glen", "hill", "hall", "univ", "dept", "co", "st", "mt", "twp", "rail", "road", "air", "gas", "oil", "post", "farm", "camp", "isle", "key", "keys", "rock", "elk", "oak", "pine", "old", "red", "san", "los", "las", "del", "de", "la", "el", "le", "van", "von", "mc", "mac", "life", "care", "med", "unit", "zone", "base", "home", "bus", "auto"]);
 const SMALL = new Set(["of", "and", "the", "for", "in", "on", "at", "to"]);
 
@@ -117,7 +121,7 @@ export function titleCase(s: string): string {
   return s.replace(/[A-Z][A-Z']*/g, (w: string, i: number) => {
     const lower = w.toLowerCase();
     if (i > 0 && SMALL.has(lower)) return lower;
-    if (w.length <= 4 && !SMALL.has(lower) && !SHORT_WORDS.has(lower)) return w;
+    if (w.length <= 4 && !SMALL.has(lower) && !SHORT_WORDS.has(lower) && (INITIALS.has(lower) || !SAYABLE.test(lower))) return w;
     return w[0] + lower.slice(1);
   });
 }

@@ -59,16 +59,17 @@ const shortAddress = (a: string) => a.replace(/^https?:\/\//, "").replace(/\/+$/
 
 /**
  * "Add to Trunk Recorder Pro". `licensed`: no one has shared it (what comes is its licenses). `sys`: the system, where
- * the page has it (else read when its sites are asked for). `compact`: "Add", for a row of a list.
+ * the page has it (else read when its sites are asked for). `compact`: "Add", for a row of a list. `wide`: as wide as
+ * what it's in.
  */
-export function AddButton(props: { id: string; name: string; licensed?: boolean; sys?: SystemView; compact?: boolean }) {
+export function AddButton(props: { id: string; name: string; licensed?: boolean; sys?: SystemView; compact?: boolean; wide?: boolean }) {
   const t = useTarget();
   const [open, setOpen] = useState(false);
   const label = props.compact ? "Add" : "Add to Trunk Recorder Pro";
   const where = t.target === "web" ? "Trunk Recorder Pro for the web" : `Trunk Recorder Pro at ${shortAddress(t.desktop)}`;
   return (
     // (Inside a card that is itself a link: its clicks are its own.)
-    <span className={`add${props.compact ? " compact" : ""}`} onClick={(e) => e.stopPropagation()}>
+    <span className={`add${props.compact ? " compact" : ""}${props.wide ? " wide" : ""}`} onClick={(e) => e.stopPropagation()}>
       {t.target ? (
         <>
           <a className="btn primary add-main" href={importLink(t.target === "web" ? WEB_APP : t.desktop, bundleUrl(props.id))} target="_blank" rel="noreferrer" title={`Add ${props.name}: opens ${where}`}>

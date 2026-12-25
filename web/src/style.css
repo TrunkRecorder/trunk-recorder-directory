@@ -285,8 +285,9 @@ fieldset { border: 0; margin: 0; padding: 0; }
 .picked-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
 .picked-title { font-size: 19px; font-weight: 700; line-height: 1.25; letter-spacing: -.02em; color: var(--ink); }
 .picked-note { margin: 0; font-size: 14px; }
-.picked-more { font-weight: 600; font-size: 15px; padding: 0 4px; }
-.picked .row { gap: 14px; }
+.picked-more { margin-left: auto; font-weight: 600; }
+.add.wide { display: flex; }
+.add.wide > .btn:first-child { flex: 1; justify-content: center; }
 
 /* Add to Trunk Recorder Pro (Add.tsx): the button, with the arrow for the other ways once it knows where to open. */
 .add { display: inline-flex; flex: none; }
