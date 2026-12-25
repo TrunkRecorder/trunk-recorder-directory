@@ -82,8 +82,8 @@ main.wide { max-width: none; padding: 0; display: flex; flex-direction: column; 
 .nav { padding: 6px 12px; border-radius: 999px; color: var(--text); font-weight: 500; }
 .nav:hover { text-decoration: none; color: var(--ink); }
 .nav.on { color: var(--ink); background: color-mix(in srgb, var(--accent) 12%, transparent); font-weight: 600; }
-.top-search { flex: 1; min-width: 180px; display: flex; }
-.top-search input { flex: 1; min-width: 0; border-radius: 999px; padding-left: 14px; background: color-mix(in srgb, var(--bg) 70%, var(--panel)); }
+.top-search { flex: 1; min-width: 180px; display: flex; position: relative; align-items: center; }
+.top-search input { flex: 1; min-width: 0; border-radius: 999px; padding: 9px 14px 9px 38px; background: color-mix(in srgb, var(--bg) 70%, var(--panel)); }
 .theme { padding: 6px 8px; border-radius: 999px; }
 .top-cta { flex: none; }
 
@@ -114,7 +114,7 @@ input, select { background: var(--panel); color: var(--ink); border: 1px solid v
 .banner.bad { border-left-color: var(--bad); }
 .cards, .history { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
 .card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 12px 14px; }
-.card-title { font-weight: 600; }
+.card-title { font-weight: 600; font-size: 16px; line-height: 1.3; }
 .kv { display: flex; flex-wrap: wrap; gap: 6px 18px; }
 .tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--line); overflow-x: auto; }
 .tab { padding: 8px 12px; color: var(--muted); border-bottom: 2px solid transparent; white-space: nowrap; }
@@ -125,25 +125,25 @@ th, td { text-align: left; padding: 8px 12px; border-bottom: 1px solid var(--lin
 th { font-size: 12px; color: var(--muted); font-weight: 600; text-transform: uppercase; letter-spacing: 0.03em; }
 tr:last-child td { border-bottom: 0; }
 tr.dim td { opacity: 0.7; }
-.tag { display: inline-block; margin-left: 6px; padding: 0 6px; border: 1px solid var(--line); border-radius: 999px; font-size: 11px; color: var(--muted); }
+.tag { display: inline-block; margin-left: 6px; padding: 0 7px; border: 1px solid var(--line); border-radius: 999px; font-size: 12px; color: var(--muted); }
 .tag.alt { border-color: var(--accent); color: var(--accent); }
 .toggle { display: inline-flex; align-items: center; gap: 6px; }
-.modal-back { position: fixed; inset: 0; z-index: 10; display: flex; align-items: center; justify-content: center; padding: 16px; background: color-mix(in srgb, var(--bg) 80%, transparent); }
-.modal { width: min(560px, 100%); max-height: 100%; overflow: auto; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 18px; }
+.modal-back { position: fixed; inset: 0; z-index: 30; display: flex; align-items: center; justify-content: center; padding: 16px; background: color-mix(in srgb, var(--bg) 80%, transparent); }
+.modal { width: min(560px, 100%); max-height: 100%; overflow: auto; background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 22px; box-shadow: var(--shadow-md); }
 fieldset { border: 0; margin: 0; padding: 0; }
 .modal input:not([type="checkbox"]):not([type="radio"]) { flex: 1; min-width: 200px; }
 
 /* Kinds of system: a filter of chips, and a badge. */
 .chips { display: flex; flex-wrap: wrap; gap: 6px; }
-.chip { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border: 1px solid var(--line); border-radius: 999px; background: var(--panel); color: var(--muted); font: inherit; font-size: 13px; cursor: pointer; }
+.chip { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border: 1px solid var(--line); border-radius: 999px; background: var(--panel); color: var(--text); font: inherit; font-size: 14px; cursor: pointer; }
 .chip.on { color: var(--ink); border-color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, var(--panel)); }
 .dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; flex: none; }
-.type-badge { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; color: var(--muted); }
+.type-badge { display: inline-flex; align-items: center; gap: 5px; font-size: 13px; font-weight: 500; color: var(--text); }
 .stale { opacity: 0.7; }
 .linkish { background: none; border: 0; padding: 0; color: var(--accent); font: inherit; cursor: pointer; }
 .linkish:hover { text-decoration: underline; }
 .card.focus { border-color: var(--accent); }
-.level { font-size: 12px; font-weight: 600; padding: 1px 8px; border-radius: 999px; border: 1px solid currentColor; }
+.level { font-size: 13px; font-weight: 600; padding: 1px 9px; border-radius: 999px; border: 1px solid currentColor; }
 .level-strong, .level-good { color: var(--good); }
 .level-fair { color: var(--fair); }
 .level-weak, .level-unlikely { color: var(--bad); }
@@ -187,16 +187,15 @@ fieldset { border: 0; margin: 0; padding: 0; }
 .place-list.one { grid-template-columns: 1fr; }
 .point-offer .maplibregl-popup-content { padding: 6px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 4px 14px rgb(0 0 0 / 0.12); }
 .point-offer .maplibregl-popup-tip { display: none; }
-.map-panel { width: min(360px, calc(100% - 24px)); }
+.map-panel { width: min(372px, calc(100% - 24px)); }
 
 /* A licensed (not shared) system's likely type: subtle, its colour as an outline. */
-.kind-badge { display: inline-flex; align-items: center; gap: 5px; font-size: 11px; color: var(--muted); padding: 0 7px; border: 1px solid var(--line); border-radius: 999px; }
+.kind-badge { display: inline-flex; align-items: center; gap: 5px; font-size: 13px; font-weight: 500; color: var(--text); padding: 0 8px; border: 1px solid var(--line); border-radius: 999px; }
 .kind-badge::before { content: ""; width: 7px; height: 7px; border-radius: 50%; border: 1.5px solid var(--muted); }
 .kind-badge[data-kind="p25"]::before { border-color: #2f7ff5; }
 .kind-badge[data-kind="dmr"]::before { border-color: #1f9e74; }
 .kind-badge[data-kind="nxdn"]::before { border-color: #8e5bd6; }
-.card.licensed { border-style: dashed; cursor: pointer; }
-.card.licensed .card-title { color: var(--ink); font-weight: 500; }
+.card.licensed { border-style: dashed; }
 .btn.disabled { opacity: 0.5; pointer-events: none; }
 
 /* The SDRs a system takes (Sdrs.tsx). */
@@ -246,3 +245,111 @@ fieldset { border: 0; margin: 0; padding: 0; }
 .tour-meta { grid-column: 2; font: 500 12px var(--mono); color: var(--muted); }
 @keyframes tour-in { from { opacity: 0; transform: translateY(8px); } }
 @media (prefers-reduced-motion: reduce) { .tour-card { animation: none; } }
+
+/* The search box's answers, when there's more than one: under it, to pick from. */
+.top-search-icon { position: absolute; left: 14px; width: 16px; height: 16px; color: var(--muted); pointer-events: none; }
+.top-search-busy { position: absolute; right: 14px; }
+.found { position: absolute; top: calc(100% + 8px); left: 0; right: 0; z-index: 25; display: flex; flex-direction: column; padding: 8px; background: var(--panel); border: 1px solid var(--line); border-radius: 14px; box-shadow: var(--shadow-md); max-height: 70vh; overflow-y: auto; }
+.found h5 { margin: 8px 10px 4px; font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
+.found p { margin: 8px 10px; }
+.found button { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 12px; width: 100%; padding: 9px 10px; border: 0; border-radius: 8px; background: none; color: var(--text); font: inherit; font-size: 15px; text-align: left; cursor: pointer; }
+.found button:hover, .found button:focus-visible { background: color-mix(in srgb, var(--accent) 12%, transparent); }
+.found button .muted { font-size: 13px; }
+.found .found-all { color: var(--accent); font-weight: 600; }
+
+/* The map's panel (Explore.tsx): the switch between its two ways, what's picked, then the list of what's in view. */
+.map-panel { display: flex; flex-direction: column; padding: 12px; gap: 12px; z-index: 3; }
+.map-panel > * { flex: none; }
+.modes { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.mode { display: flex; flex-direction: column; gap: 3px; padding: 10px 12px; border: 1.5px solid var(--line); border-radius: 12px; background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer; transition: border-color .15s, background .15s; }
+.mode:hover { border-color: color-mix(in srgb, var(--accent) 55%, var(--line)); }
+.mode.on { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, var(--panel)); }
+.mode-top { display: flex; align-items: center; gap: 7px; white-space: nowrap; }
+.mode-top b { font-size: 15.5px; font-weight: 650; letter-spacing: -.01em; }
+.mode-top .dot { background: var(--accent); width: 10px; height: 10px; }
+.mode-top .ring { width: 10px; height: 10px; border-width: 2px; border-color: var(--text); flex: none; }
+.mode-n { margin-left: auto; padding: 0 8px; border-radius: 999px; background: color-mix(in srgb, var(--ink) 9%, transparent); color: var(--ink); font-size: 13.5px; font-weight: 650; font-variant-numeric: tabular-nums; }
+.mode.on .mode-n { background: var(--accent); color: var(--accent-ink); }
+.mode-sub { font-size: 13px; color: var(--muted); line-height: 1.35; }
+
+/* A system in a list: all of it is the way to its page; its Add button on the right. */
+.card.click { cursor: pointer; transition: border-color .15s; }
+.card.click:hover { border-color: color-mix(in srgb, var(--accent) 55%, var(--line)); }
+.sys-row { display: flex; align-items: center; gap: 10px; padding: 11px 12px 11px 14px; }
+.sys-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.facts { display: flex; flex-wrap: wrap; align-items: center; gap: 3px 12px; font-size: 14px; color: var(--text); }
+.facts .mono { color: var(--muted); }
+
+/* What's picked on the map: its name large, and adding it the main thing. */
+.card.picked { display: flex; flex-direction: column; gap: 10px; padding: 14px; border: 1.5px solid var(--accent); border-style: solid; background: color-mix(in srgb, var(--accent) 7%, var(--panel)); }
+.picked-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
+.picked-title { font-size: 19px; font-weight: 700; line-height: 1.25; letter-spacing: -.02em; color: var(--ink); }
+.picked-note { margin: 0; font-size: 14px; }
+.picked-more { font-weight: 600; font-size: 15px; padding: 0 4px; }
+.picked .row { gap: 14px; }
+
+/* Add to Trunk Recorder Pro (Add.tsx): the button, with the arrow for the other ways once it knows where to open. */
+.add { display: inline-flex; flex: none; }
+.add .btn { padding: 10px 18px; font-size: 15px; }
+.add-plus { width: 14px; height: 14px; flex: none; }
+.add .add-main { border-radius: 999px 0 0 999px; padding-right: 13px; }
+.add .add-more { border-radius: 0 999px 999px 0; padding: 10px 12px 10px 9px; margin-left: 1px; }
+.add.compact .btn { padding: 7px 13px; font-size: 14px; }
+.add.compact .add-main { padding-right: 9px; }
+.add.compact .add-more { padding: 7px 10px 7px 7px; }
+.add-lede { margin: 0; font-size: 15px; }
+.add-ask { font-size: 16px; }
+.add-choice { display: flex; align-items: center; gap: 14px; padding: 14px; border: 1px solid var(--line); border-radius: 12px; }
+.add-choice.on { border-color: var(--accent); border-width: 1.5px; }
+.add-choice > .stack { flex: 1; min-width: 0; gap: 4px; }
+.add-choice b { font-size: 16px; }
+.add-choice .muted { font-size: 14px; }
+.add-choice input { width: 100%; font-family: var(--mono); font-size: 14px; }
+.add-choice .btn { padding: 10px 22px; font-size: 15px; }
+.add-options summary { cursor: pointer; color: var(--accent); font-weight: 500; }
+.add-options > .stack { margin-top: 12px; }
+.add-options legend { font-weight: 600; color: var(--ink); padding: 0; margin-bottom: 4px; }
+
+/* The panel's tools, your location, and the signal estimate's key. */
+.tools { gap: 8px; }
+.tools .chip { padding: 6px 12px; font-weight: 500; }
+.tools .chip:disabled { opacity: .6; cursor: default; }
+.here { display: flex; align-items: center; gap: 8px; font-size: 14px; }
+.here .linkish { margin-left: auto; font-weight: 500; }
+.here-dot { width: 10px; height: 10px; border-radius: 50%; flex: none; background: var(--ink); box-shadow: 0 0 0 4px color-mix(in srgb, var(--ink) 16%, transparent); margin: 0 3px; }
+.levels { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 13px; }
+.levels .muted { flex-basis: 100%; }
+
+/* Too far out to list: a number, or what to do. */
+.overview { display: flex; flex-direction: column; gap: 8px; padding: 6px 2px 2px; }
+.overview p { margin: 0; font-size: 15px; }
+.overview .empty { font-size: 16px; font-weight: 600; color: var(--ink); }
+.overview .btn { align-self: flex-start; }
+.overview .row .btn { align-self: auto; }
+.big-n { font-size: 46px; font-weight: 700; line-height: 1; letter-spacing: -.03em; color: var(--ink); font-variant-numeric: tabular-nums; }
+.big-label { font-size: 18px; font-weight: 650; color: var(--ink); letter-spacing: -.01em; }
+.map-panel h2 { font-size: 15px; margin-top: 4px; }
+.state-list { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 2px 8px; }
+.state-list button { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; width: 100%; padding: 6px 8px; border: 0; border-radius: 8px; background: none; color: var(--accent); font: inherit; font-size: 15px; text-align: left; cursor: pointer; }
+.state-list button:hover { background: color-mix(in srgb, var(--accent) 12%, transparent); }
+.state-n { color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; }
+
+/* The locate button, under the map's zoom buttons. */
+.map-locate { position: absolute; top: 80px; right: 10px; z-index: 2; width: 31px; height: 31px; display: grid; place-items: center; padding: 0; border: 1px solid var(--line); border-radius: 4px; background: var(--panel); color: var(--ink); cursor: pointer; }
+.map-locate svg { width: 19px; height: 19px; }
+.map-locate:hover { border-color: color-mix(in srgb, var(--accent) 55%, var(--line)); }
+.map-locate.on { color: var(--accent); }
+.map-locate:disabled { opacity: .6; }
+
+/* On a phone the panel is a sheet at the bottom: the switch and what's picked, and the list when it's pulled up. */
+.sheet-handle { display: none; }
+@media (max-width: 760px) {
+  .map-panel { top: auto; left: 0; right: 0; bottom: 0; width: 100%; max-height: 72%; border-radius: 16px 16px 0 0; border-width: 1px 0 0; padding: 4px 12px 14px; background: var(--panel); }
+  .sheet-handle { display: block; flex: none; width: 100%; height: 22px; margin: 0; padding: 0; border: 0; background: none; cursor: pointer; }
+  .sheet-handle::before { content: ""; display: block; width: 44px; height: 5px; margin: 0 auto; border-radius: 999px; background: var(--line); }
+  .map-panel:not(.open) .sheet-more { display: none; }
+  .mode { padding: 8px 10px; }
+  .mode-sub { display: none; }
+  .map-panel.open .mode-sub { display: block; }
+  .state-list { grid-template-columns: 1fr 1fr; }
+}

@@ -2,14 +2,16 @@
 // system on a map, by state, county and city, and search; a system's page
 // (sites, talkgroups, licenses, history), and adding it to Trunk Recorder Pro.
 
-import { StrictMode, useEffect, useState } from "react";
+import { StrictMode, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 
 import { BrowsePage } from "./Browse.tsx";
 import { ChangesetPage } from "./Changeset.tsx";
-import { ExplorePage } from "./Explore.tsx";
+import { get, titleCase, type PlaceHit, type SearchHit } from "./api.ts";
+import { ExplorePage, latLon } from "./Explore.tsx";
+import { withQuery } from "./filters.tsx";
 import { go, Link, useRoute } from "./router.tsx";
-import { SearchPage } from "./Search.tsx";
+import { placeOnMap, SearchPage } from "./Search.tsx";
 import { SystemPage } from "./System.tsx";
 import { forceTheme, setPref, useTheme, type ThemePref } from "./theme.ts";
 import { TourPage } from "./Tour.tsx";
@@ -41,18 +43,88 @@ function ThemeSwitch() {
   );
 }
 
-function SearchBox(props: { q: string }) {
+/**
+ * The one search box: a place (a city, a county, a ZIP code, coordinates) moves the map there; a system (its name, a
+ * call sign, a frequency) opens it. One answer is taken straight away; several are listed under the box to pick from.
+ * `mapQuery`: the map's choices as they are, when the map is the page (kept as it moves).
+ */
+function SearchBox(props: { q: string; mapQuery: URLSearchParams | null }) {
   const [text, setText] = useState(props.q);
+  const [found, setFound] = useState<{ q: string; places: PlaceHit[]; systems: [string, SearchHit][] } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const box = useRef<HTMLFormElement>(null);
+  useEffect(() => {
+    if (!found) return;
+    const out = (e: Event) => !box.current?.contains(e.target as Node) && setFound(null);
+    const key = (e: KeyboardEvent) => e.key === "Escape" && setFound(null);
+    addEventListener("pointerdown", out);
+    addEventListener("keydown", key);
+    return () => {
+      removeEventListener("pointerdown", out);
+      removeEventListener("keydown", key);
+    };
+  }, [found]);
+  const toMap = (to: string) => {
+    setFound(null);
+    const u = new URLSearchParams(to.slice(to.indexOf("?")));
+    go(withQuery("/", props.mapQuery ?? new URLSearchParams(), { at: u.get("at"), z: u.get("z"), sel: null, lic: null }));
+  };
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const q = text.trim();
+    if (!q) return;
+    const p = latLon(q);
+    if (p) return toMap(`/?at=${p[0]},${p[1]}&z=10.5`);
+    setBusy(true);
+    const r = await get<{ hits: SearchHit[]; places: PlaceHit[] }>(`/search?q=${encodeURIComponent(q)}`).catch(() => null);
+    setBusy(false);
+    if (!r) return go(`/search?q=${encodeURIComponent(q)}`);
+    const places = (r.places ?? []).filter((x) => x.lat != null && x.lon != null);
+    const systems = [...new Map(r.hits.map((h) => [h.systemId, h])).entries()];
+    if (places.length === 1 && !systems.length) return toMap(placeOnMap(places[0]));
+    if (systems.length === 1 && !places.length) return setFound(null), go(`/systems/${systems[0][0]}`);
+    setFound({ q, places, systems });
+  };
   return (
-    <form
-      className="top-search"
-      role="search"
-      onSubmit={(e) => {
-        e.preventDefault();
-        if (text.trim()) go(`/search?q=${encodeURIComponent(text.trim())}`);
-      }}
-    >
-      <input value={text} onChange={(e) => setText(e.target.value)} placeholder="Search names, call signs, places…" aria-label="Search the directory" />
+    <form className="top-search" role="search" ref={box} onSubmit={submit}>
+      <svg className="top-search-icon" viewBox="0 0 16 16" aria-hidden="true">
+        <circle cx="7" cy="7" r="4.5" fill="none" stroke="currentColor" strokeWidth="1.6" />
+        <path d="M10.5 10.5L14 14" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+      </svg>
+      <input value={text} onChange={(e) => setText(e.target.value)} onFocus={(e) => e.target.select()} placeholder="Search a city, ZIP code, system or call sign" aria-label="Search the directory" />
+      {busy && <span className="top-search-busy muted small">Searching…</span>}
+      {found && (
+        <div className="found">
+          {!found.places.length && !found.systems.length && <p className="muted">Nothing found for “{found.q}”. Try a city and state, a ZIP code, or a call sign.</p>}
+          {found.places.length > 0 && (
+            <>
+              <h5>Go to a place</h5>
+              {found.places.slice(0, 5).map((p) => (
+                <button type="button" key={p.geoid} onClick={() => toMap(placeOnMap(p))}>
+                  <b>{p.kind === "zip" || !p.state ? p.name : `${p.name}, ${p.state}`}</b>
+                  {p.transmitters > 0 && <span className="muted">{p.transmitters} towers shared</span>}
+                </button>
+              ))}
+            </>
+          )}
+          {found.systems.length > 0 && (
+            <>
+              <h5>Systems</h5>
+              {found.systems.slice(0, 6).map(([id, h]) => (
+                <button type="button" key={id} onClick={() => (setFound(null), go(`/systems/${id}`))}>
+                  <b>{titleCase(h.systemName) || "Unnamed system"}</b>
+                  {h.kind !== "system" && <span className="muted">{h.label}</span>}
+                </button>
+              ))}
+            </>
+          )}
+          {found.systems.length > 6 && (
+            <button type="button" className="found-all" onClick={() => (setFound(null), go(`/search?q=${encodeURIComponent(found.q)}`))}>
+              All {found.systems.length} systems
+            </button>
+          )}
+        </div>
+      )}
     </form>
   );
 }
@@ -92,7 +164,7 @@ function App() {
             {nav("/", "Map", path === "/" || path === "/map")}
             {nav("/browse", "Browse", path.startsWith("/browse"))}
           </nav>
-          <SearchBox key={query.get("q") ?? ""} q={path === "/search" ? (query.get("q") ?? "") : ""} />
+          <SearchBox key={path === "/search" ? (query.get("q") ?? "") : ""} q={path === "/search" ? (query.get("q") ?? "") : ""} mapQuery={path === "/" ? query : null} />
           <ThemeSwitch />
           <a className="btn primary top-cta" href="/#install">
             Get Trunk Recorder Pro

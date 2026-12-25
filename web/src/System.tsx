@@ -1,17 +1,18 @@
 // A system: its sites (heard, and announced by neighbours), talkgroups (with
 // the other names people gave), licenses, and history; any version of it; and
-// adding it to Trunk Recorder Pro; and the SDRs it takes (Sdrs.tsx). A system
+// adding it to Trunk Recorder Pro (Add.tsx); and the SDRs it takes (Sdrs.tsx). A system
 // known only by its license (status "licensed": no one has shared it) is
 // shown the same way, with what a license can't say left out: its sites are
 // the license's stations with their frequencies, and it has no talkgroups or
 // history; Trunk Recorder Pro's survey finds it by its licenses.
 
 import { useEffect, useMemo, useState } from "react";
+import { AddButton } from "./Add.tsx";
 import { ago, get, hex, mhz, nameOf, NotFound, siteLabel, TYPE, API, type HistoryEntry, type SystemView, type TalkgroupView, type Where as WhereView } from "./api.ts";
 import { KIND_LABEL } from "./filters.tsx";
 import { go, Link } from "./router.tsx";
 import { MapView } from "./MapView.tsx";
-import { Dialog, Page } from "./Page.tsx";
+import { Page } from "./Page.tsx";
 import { SdrPlanner } from "./Sdrs.tsx";
 import { callSignOf } from "../../src/ids.ts";
 
@@ -22,7 +23,6 @@ export function SystemPage(props: { id: string; tab: Tab; query: URLSearchParams
   const [sys, setSys] = useState<SystemView | null>(null);
   const [tgs, setTgs] = useState<TalkgroupView[] | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [adding, setAdding] = useState(false);
   const [where, setWhere] = useState<WhereView | null>(null);
   const at = rev ? `?rev=${rev}` : "";
 
@@ -58,14 +58,10 @@ export function SystemPage(props: { id: string; tab: Tab; query: URLSearchParams
       title={title}
       label={title}
       self={`/systems/${sys.id}`}
-      fallback={[{ label: "Map", to: unsited ? "/" : licensed ? `/?licensed=1&at=${sys.lat},${sys.lon}&z=10` : `/?sel=${sys.id}` }]}
+      fallback={[{ label: "Map", to: unsited ? "/" : licensed ? `/?licensed=1&at=${sys.lat},${sys.lon}&z=10&lic=${callSignOf(sys.id) ?? ""}` : `/?sel=${sys.id}` }]}
       actions={
         // (A license with no sites has nothing to record from yet.)
-        unsited ? undefined : (
-          <button className="btn primary" onClick={() => setAdding(true)}>
-            Add to Trunk Recorder Pro
-          </button>
-        )
+        unsited ? undefined : <AddButton id={sys.id} name={title} licensed={licensed} sys={sys} />
       }
       meta={
         licensed ? (
@@ -107,12 +103,12 @@ export function SystemPage(props: { id: string; tab: Tab; query: URLSearchParams
       )}
       {unsited && (
         <div className="banner">
-          Licensed statewide, so its license lists no sites or frequencies: where its towers are and what they send come from the air. Recording it with Trunk Recorder Pro? Turn on Share in its Setup, and it's placed by the licenses its sites send.
+          Licensed statewide, so its license lists no sites: there's nothing to add yet. Already recording it? Turn on Share in Trunk Recorder Pro's Setup and its towers appear here.
         </div>
       )}
       {licensed && !unsited && (
         <div className="banner">
-          Licensed, but no one has shared it yet: this is what its FCC license says. Which frequency is its control channel, its identity and its talkgroups come from the air: add it to Trunk Recorder Pro, and its survey looks for it.
+          Nobody has shared this one yet, so this is only what its FCC license says. Add it, and Trunk Recorder Pro finds its control channel and talkgroups on the air.
         </div>
       )}
       <nav className="tabs">
@@ -128,7 +124,6 @@ export function SystemPage(props: { id: string; tab: Tab; query: URLSearchParams
       {props.tab === "licenses" && <Licenses sys={sys} />}
       {props.tab === "sdrs" && <SdrPlanner sys={sys} />}
       {props.tab === "history" && <History sys={sys} />}
-      {adding && <AddDialog sys={sys} onClose={() => setAdding(false)} />}
     </Page>
   );
 }
@@ -384,96 +379,5 @@ function History(props: { sys: SystemView }) {
         </li>
       ))}
     </ul>
-  );
-}
-
-/** Adding it to TRP: the browser version on this site imports it; the desktop app fetches it from the link. */
-/** Trunk Recorder Pro for the web (the landing site's /app). */
-const WEB_APP = "https://trunkrecorder.pro/app";
-
-function AddDialog(props: { sys: SystemView; onClose: () => void }) {
-  const licensed = props.sys.status === "licensed";
-  // The sites offered at first: those heard (a licensed system's: all).
-  const [sites, setSites] = useState<string[]>(props.sys.sites.filter((s) => licensed || s.status === "heard").map((s) => s.id));
-  const [desktop, setDesktop] = useState(() => {
-    try {
-      return localStorage.getItem("trp.directory.desktop") ?? "http://localhost:8080";
-    } catch {
-      return "http://localhost:8080";
-    }
-  });
-  const q = sites.length && sites.length < props.sys.sites.length ? `?sites=${sites.join(",")}` : "";
-  // The bundle (trp-system: its config, named talkgroups, where it came from): what Trunk Recorder Pro imports.
-  const bundle = `${location.origin}${API}/systems/${props.sys.id}/config${q}`;
-  const link = (app: string) => `${app.replace(/\/+$/, "")}/#import=${encodeURIComponent(bundle)}`;
-  const openDesktop = () => {
-    try {
-      localStorage.setItem("trp.directory.desktop", desktop);
-    } catch {
-      /* remembered next time, if storage works */
-    }
-    window.open(link(desktop), "_blank");
-  };
-  return (
-    <Dialog
-      title={`Add ${nameOf(props.sys)} to Trunk Recorder Pro`}
-      onClose={props.onClose}
-      actions={
-        <button className="btn" onClick={props.onClose}>
-          Close
-        </button>
-      }
-    >
-      <p className="muted small">
-        {licensed
-          ? "No one has shared it, so what comes is its licenses: the frequencies licensed at the sites you choose. Trunk Recorder Pro's survey looks for it on them, and the control channel it finds sets the system up."
-          : "Its sites, channels, licenses and named talkgroups. Trunk Recorder Pro shows what it will add first, and updates the system if you already have it."}
-      </p>
-      {props.sys.sites.length > 1 && (
-        <fieldset className="stack">
-          <legend className="small muted">The sites you can receive{licensed ? "" : " (its talkgroups heard there come with them)"}</legend>
-          {props.sys.sites.map((s) => (
-            <label key={s.id} className="toggle small">
-              <input type="checkbox" checked={sites.includes(s.id)} onChange={(e) => setSites(e.target.checked ? [...sites, s.id] : sites.filter((x) => x !== s.id))} />
-              {siteLabel(s)} · {licensed ? `${s.licensedHz.length} licensed frequencies` : `${s.controlChannelsHz.map(mhz).join(", ")} MHz`}
-              {s.status === "announced" ? " (announced)" : ""}
-            </label>
-          ))}
-        </fieldset>
-      )}
-      <div className="stack">
-        <b>In your browser</b>
-        <div className="row">
-          <a className={`btn primary${sites.length ? "" : " disabled"}`} href={sites.length ? link(WEB_APP) : undefined} target="_blank" rel="noreferrer">
-            Open in Trunk Recorder Pro for the web
-          </a>
-        </div>
-        <span className="muted small">Records with an RTL-SDR plugged into this computer (Chrome or Edge).</span>
-      </div>
-      <div className="stack">
-        <b>Desktop app</b>
-        <div className="row">
-          <input value={desktop} onChange={(e) => setDesktop(e.target.value)} aria-label="Your Trunk Recorder Pro's address" />
-          <button className="btn" onClick={openDesktop} disabled={!sites.length}>
-            Open in Trunk Recorder Pro
-          </button>
-        </div>
-        <span className="muted small">Its address, as you open it in your browser.</span>
-      </div>
-      <div className="stack">
-        <b>Or download it</b>
-        <div className="row">
-          <a className="btn" href={`${bundle}${q ? "&" : "?"}download=1`} download>
-            Download for Trunk Recorder Pro
-          </a>
-          {!licensed && (
-            <a className="btn ghost" href={`${API}/systems/${props.sys.id}/talkgroups.csv${q}`} download={`${props.sys.id}-talkgroups.csv`}>
-              Talkgroups only (CSV)
-            </a>
-          )}
-        </div>
-        <span className="muted small">In Trunk Recorder Pro: Setup → Systems → Import… and choose the file.</span>
-      </div>
-    </Dialog>
   );
 }
