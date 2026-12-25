@@ -3,10 +3,14 @@
 // or city, to browse it). Filtered by kind of system, like every view.
 
 import { useEffect, useState } from "react";
-import { get, type PlaceHit, type SearchHit } from "./api.ts";
+import { AddButton } from "./Add.tsx";
+import { get, titleCase, type PlaceHit, type SearchHit } from "./api.ts";
 import { TypeFilter, typesOf, typesParam, typesValue, withQuery } from "./filters.tsx";
 import { Page } from "./Page.tsx";
 import { go, Link } from "./router.tsx";
+
+/** The map at a place found: a city or ZIP code close in, a county wider, a state whole. */
+export const placeOnMap = (p: PlaceHit) => `/?at=${p.lat},${p.lon}&z=${p.kind === "state" ? 6.5 : p.kind === "county" ? 9 : 10.5}`;
 
 const KIND: Record<string, string> = { system: "System", site: "Site", talkgroup: "Talkgroup", frequency: "Frequency", license: "FCC license", identity: "Identity" };
 
@@ -38,17 +42,25 @@ export function SearchPage(props: { query: URLSearchParams }) {
 
   return (
     <Page title={q ? <>Search: “{q}”</> : "Search"} label={q ? `Search: “${q}”` : "Search"} self="/search">
-      <p className="muted small">A system's name, who holds its licenses, an FCC call sign, a frequency (857.9875), an identity (BEE00.3A9), or a county or city.</p>
+      <p className="muted">Try a city, county or ZIP code, a system's name, a call sign, or a frequency (857.9875).</p>
       <TypeFilter types={types} onChange={(t) => go(withQuery("/search", props.query, { types: typesValue(t) }), true)} />
       {error && <div className="banner bad">{error}</div>}
-      {places.filter((p) => p.transmitters > 0 || p.kind !== "place").length > 0 && (
+      {places.length > 0 && (
         <section className="stack">
           <h2>Places</h2>
           <ul className="place-list">
             {places.map((p) => (
               <li key={p.geoid}>
-                {p.kind !== "place" || p.county ? <Link to={browse(p)}>{p.name}, {p.state}</Link> : <span>{p.name}, {p.state}</span>}
-                <span className="muted small">{p.transmitters ? `${p.transmitters} transmitter${p.transmitters === 1 ? "" : "s"} shared` : "nothing shared yet"}</span>
+                {p.kind === "zip" ? <Link to={placeOnMap(p)}>{p.name}</Link> : p.kind !== "place" || p.county ? <Link to={browse(p)}>{p.name}, {p.state}</Link> : <span>{p.name}, {p.state}</span>}
+                <span className="muted small">
+                  {p.kind === "zip" ? "Show on the map" : p.transmitters ? `${p.transmitters} transmitter${p.transmitters === 1 ? "" : "s"} shared` : "nothing shared yet"}
+                  {p.kind !== "zip" && p.lat != null && p.lon != null && (
+                    <>
+                      {" · "}
+                      <Link to={placeOnMap(p)}>Show on the map</Link>
+                    </>
+                  )}
+                </span>
               </li>
             ))}
           </ul>
@@ -61,14 +73,17 @@ export function SearchPage(props: { query: URLSearchParams }) {
           {!bySystem.size && <p className="muted">Nothing found.</p>}
           <ul className="cards">
             {[...bySystem].map(([id, hs]) => (
-              <li key={id} className="card">
-                <Link to={`/systems/${id}`} className="card-title">
-                  {hs[0].systemName || "Unnamed system"}
-                </Link>
-                <div className="muted small">
-                  {/* (A system's own hit is its name, licensee or call signs: the title says it.) */}
-                  {hs.filter((h) => h.kind !== "system").slice(0, 3).map((h) => `${KIND[h.kind] ?? h.kind}: ${h.label}`).join(" · ") || "Its name, licensee or call signs"}
+              <li key={id} className="card click sys-row" onClick={(e) => !(e.target as HTMLElement).closest("a, button") && go(`/systems/${id}`)}>
+                <div className="sys-main">
+                  <Link to={`/systems/${id}`} className="card-title">
+                    {titleCase(hs[0].systemName) || "Unnamed system"}
+                  </Link>
+                  <div className="facts">
+                    {/* (A system's own hit is its name, licensee or call signs: the title says it.) */}
+                    {hs.filter((h) => h.kind !== "system").slice(0, 3).map((h) => `${KIND[h.kind] ?? h.kind}: ${h.label}`).join(" · ") || "Its name, licensee or call signs"}
+                  </div>
                 </div>
+                <AddButton id={id} name={titleCase(hs[0].systemName) || "this system"} compact />
               </li>
             ))}
           </ul>

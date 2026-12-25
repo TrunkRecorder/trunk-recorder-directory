@@ -80,7 +80,10 @@ export interface NearSystem extends SystemSummary {
 
 export interface PlaceHit {
   geoid: string;
-  kind: "state" | "county" | "place";
+  kind: "state" | "county" | "place" | "zip";
+  /** Its middle, where the directory knows it. */
+  lat?: number | null;
+  lon?: number | null;
   state: string;
   name: string;
   transmitters: number;
@@ -126,4 +129,12 @@ export function ago(t: number | null): string {
   if (s < 86400) return `${Math.round(s / 3600)} h ago`;
   if (s < 86400 * 60) return `${Math.round(s / 86400)} days ago`;
   return new Date(t).toLocaleDateString();
+}
+
+/** Miles where people use them (as the browser's language says), else kilometres. */
+const MILES = typeof navigator !== "undefined" && /-(US|GB|LR|MM)$/i.test(navigator.language ?? "");
+/** A distance as it's read: "3.2 mi", "48 km". */
+export function dist(km: number): string {
+  const v = MILES ? km * 0.621371 : km;
+  return `${v < 10 ? v.toFixed(1) : Math.round(v)} ${MILES ? "mi" : "km"}`;
 }

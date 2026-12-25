@@ -4,6 +4,7 @@
 // counties is listed once as regional, not under each.
 
 import { useEffect, useState } from "react";
+import { AddButton } from "./Add.tsx";
 import { ago, get, nameOf, NotFound, TYPE, type SystemSummary } from "./api.ts";
 import { TypeBadge, TypeFilter, typesOf, typesParam, typesValue, withQuery } from "./filters.tsx";
 import { Page } from "./Page.tsx";
@@ -31,21 +32,22 @@ function Systems(props: { systems: SystemSummary[]; empty: string }) {
   return (
     <ul className="cards">
       {props.systems.map((s) => (
-        <li key={s.id} className="card">
-          <div className="row">
+        <li key={s.id} className="card click sys-row" onClick={(e) => !(e.target as HTMLElement).closest("a, button") && go(`/systems/${s.id}`)}>
+          <div className="sys-main">
             <Link to={`/systems/${s.id}`} className="card-title">
               {nameOf(s)}
             </Link>
-            <TypeBadge type={s.type} />
+            <div className="facts">
+              <TypeBadge type={s.type} />
+              {s.name && s.licensee && <span>{s.licensee}</span>}
+              <span>
+                {s.sites} site{s.sites === 1 ? "" : "s"}
+              </span>
+              <span>{s.talkgroupCount} talkgroups</span>
+              <span className={s.stale ? "stale" : ""}>heard {ago(s.lastHeard)}</span>
+            </div>
           </div>
-          <div className="kv muted small">
-            {s.name && s.licensee && <span>{s.licensee}</span>}
-            <span>
-              {s.sites} site{s.sites === 1 ? "" : "s"}
-            </span>
-            <span>{s.talkgroupCount} talkgroups</span>
-            <span className={s.stale ? "stale" : ""}>heard {ago(s.lastHeard)}</span>
-          </div>
+          <AddButton id={s.id} name={nameOf(s)} compact />
         </li>
       ))}
     </ul>

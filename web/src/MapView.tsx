@@ -57,23 +57,23 @@ function addLayers(map: MlMap, theme: "light" | "dark") {
   map.addLayer({ id: "counties-line", type: "line", source: "counties", minzoom: 5, paint: { "line-color": dark ? "#3a414b" : "#c9ccd2", "line-width": 0.5, "line-opacity": ["interpolate", ["linear"], ["zoom"], 5, 0, 7, 0.8] } });
   // Where a system would be heard: squares by level, merged into one footprint (no outlines).
   map.addLayer({ id: "reach-fill", type: "fill", source: "reach", paint: { "fill-color": ["match", ["get", "level"], "Strong", "#1f9e74", "Good", "#5fbf6a", "Fair", "#e0b31e", "#d2457a"], "fill-opacity": dark ? 0.28 : 0.22, "fill-antialias": false } });
-  // Licensed, not shared: hollow rings, in the colour of what their licence says they likely are (grey: analog
-  // or unknown), smaller and fainter than shared systems' filled dots.
+  // Licensed, not shared: rings, in the colour of what their licence says they likely are (grey: analog or
+  // unknown). Drawn only while the page is showing them (Explore's "Not shared yet"), so as plain as the dots.
   const kindColor = ["match", ["get", "kind"], "p25", TYPE_COLOR.p25, "dmr", TYPE_COLOR.dmr, "nxdn", TYPE_COLOR.nxdn, dark ? "#8b939e" : "#7d838c"];
   map.addLayer({
     id: "licensed", type: "circle", source: "licensed", minzoom: 8,
     paint: {
-      "circle-radius": ["interpolate", ["linear"], ["zoom"], 8, 3.5, 12, 5],
+      "circle-radius": ["interpolate", ["linear"], ["zoom"], 8, 4.5, 12, 7],
       "circle-color": kindColor as never,
-      "circle-opacity": 0.1,
+      "circle-opacity": 0.22,
       "circle-stroke-color": kindColor as never,
-      "circle-stroke-width": 1.4,
-      "circle-stroke-opacity": 0.75,
+      "circle-stroke-width": 2,
+      "circle-stroke-opacity": 0.95,
     },
   });
   map.addLayer({
     id: "licensed-selected", type: "circle", source: "licensed", minzoom: 8, filter: ["==", ["get", "callSign"], ""],
-    paint: { "circle-radius": ["interpolate", ["linear"], ["zoom"], 8, 6, 12, 8], "circle-color": "transparent", "circle-stroke-color": kindColor as never, "circle-stroke-width": 2.5 },
+    paint: { "circle-radius": ["interpolate", ["linear"], ["zoom"], 8, 8, 12, 11], "circle-color": kindColor as never, "circle-opacity": 0.55, "circle-stroke-color": dark ? "#f2f6fb" : "#0b1a2e", "circle-stroke-width": 2 },
   });
   map.addLayer({
     id: "sites", type: "circle", source: "sites",
@@ -108,7 +108,9 @@ export function MapView(props: {
   selected?: string | null;
   /** A licensed (not shared) call sign whose towers are ringed. */
   selectedLicense?: string | null;
-  /** Offered at a click on nothing (and at a right click or long press): "Set my location here". */
+  /** Shared systems' dots drawn faint: the page is about the licensed ones. */
+  dimSites?: boolean;
+  /** Offered at a right click or a long press (never at a plain click): "Set my location here". */
   pointAction?: { label: string; run: (at: [number, number]) => void };
   /** False: the view moves only as it's told (the tour), not by dragging, scrolling or keys. */
   interactive?: boolean;
@@ -142,7 +144,7 @@ export function MapView(props: {
     if (m.getLayer("licensed-selected")) m.setFilter("licensed-selected", ["==", ["get", "callSign"], cb.current.selectedLicense ?? ""]);
     if (m.getLayer("sites-selected")) {
       m.setFilter("sites-selected", ["==", ["get", "system"], sel]);
-      m.setPaintProperty("sites", "circle-opacity", sel ? ["case", ["==", ["get", "system"], sel], 0.95, 0.22] : ["case", ["get", "stale"], 0.45, 0.95]);
+      m.setPaintProperty("sites", "circle-opacity", sel ? ["case", ["==", ["get", "system"], sel], 0.95, 0.22] : cb.current.dimSites ? 0.35 : ["case", ["get", "stale"], 0.45, 0.95]);
     }
     if (m.getSource("counties")) {
       m.removeFeatureState({ source: "counties" });
@@ -192,16 +194,19 @@ export function MapView(props: {
       // view opened zoomed in (coming back to the map, a link) can be a long time or never.)
       moved();
       m.on("click", (e: { point: import("maplibre-gl").PointLike; lngLat: { lat: number; lng: number } }) => {
-        const hit = m.queryRenderedFeatures(e.point, { layers: ["sites", "licensed", "counties-fill"] }) as MapGeoJSONFeature[];
+        // (A few pixels around the click: a tower's dot is small.)
+        const { x, y } = e.point as { x: number; y: number };
+        const near = m.queryRenderedFeatures([[x - 6, y - 6], [x + 6, y + 6]], { layers: ["sites", "licensed"] }) as MapGeoJSONFeature[];
+        const hit = [...near, ...(m.queryRenderedFeatures(e.point, { layers: ["counties-fill"] }) as MapGeoJSONFeature[])];
         const at: [number, number] = [e.lngLat.lat, e.lngLat.lng];
         const f = hit.find((h) => h.layer.id === "sites") ?? hit.find((h) => h.layer.id === "licensed") ?? hit.find((h) => h.layer.id === "counties-fill" && (h.state?.n ?? 0) > 0);
         if (f?.layer.id === "sites") cb.current.onPick?.({ kind: "site", props: f.properties, lngLat: at });
         else if (f?.layer.id === "licensed") cb.current.onPick?.({ kind: "licensed", props: f.properties, lngLat: at });
         else if (f) cb.current.onPick?.({ kind: "county", props: f.properties, lngLat: at });
         else cb.current.onPick?.({ kind: "point", lngLat: at });
-        if (!f || f.layer.id === "counties-fill") offer(at);
+        popup.current?.remove();
       });
-      // A right click or a long press: the same offer, wherever it is.
+      // A right click or a long press: the offer, wherever it is.
       m.on("contextmenu", (e: { lngLat: { lat: number; lng: number } }) => offer([e.lngLat.lat, e.lngLat.lng]));
       const offer = (at: [number, number]) => {
         const a = cb.current.pointAction;
@@ -239,7 +244,7 @@ export function MapView(props: {
     map.current.setStyle(styleOf.current(effective));
   }, [effective]);
 
-  useEffect(sync, [props.layers, props.selected, props.selectedLicense]);
+  useEffect(sync, [props.layers, props.selected, props.selectedLicense, props.dimSites]);
 
   // A view asked for from outside (a place picked): flown to.
   const last = useRef(props.view);

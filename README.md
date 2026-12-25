@@ -21,9 +21,12 @@ add a system to Trunk Recorder Pro from it.
     included).
 - **Where systems are comes from their licenses:** each site's transmitters are the FCC-licensed base and repeater
   stations on its frequencies, found by the call signs it sends on the air, or by its frequencies when it sends none.
-  Census boundaries put each one in a state, county and city, so the directory can be browsed by place, and the map
-  (the home page) answers "what's here?" and, with your location (yours, a city, a ZIP code), "what can I hear from
-  here?" (with a rough reception estimate from each transmitter's power and height).
+  Census boundaries put each one in a state, county and city, so the directory can be browsed by place.
+- **The map (the home page) works two ways,** switched at the top of its panel: **Shared** (what others record, ready
+  to add) and **Not shared yet** (the trunked systems licensed here that no one has shared, to be the first to
+  record). Either way it lists what's in view, and each row adds its system to Trunk Recorder Pro: one click, once
+  the browser knows where yours is (`web/src/Add.tsx`). Your location is optional (the locate button, or a right
+  click): it adds distances, and a rough signal estimate from each transmitter's power and height.
 - **The SDRs a system takes:** a system's **SDRs needed** tab plans how many RTL-SDRs, Airspys, HackRFs or Ettus
   USRPs it takes to record the sites you choose, and where to tune each: optimized from the sample rates each class
   runs at (the fewest devices, then each at the lowest rate that holds its channels), or at one rate. It draws a band
