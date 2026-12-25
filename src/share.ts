@@ -16,6 +16,8 @@ import { sameSite } from "./sites.ts";
 import { ChangeSet, type KindName } from "./store.ts";
 
 const raster = (hz: number) => Math.round(hz / 6250) * 6250;
+/** The kinds of system whose sites' channels are numbered, a grant naming one (P25's and SmartNet's band plans turn a number into a frequency). */
+const NUMBERED = new Set(["dmr", "nxdn"]);
 const TG_FIELDS = ["alpha", "description", "mode", "tag", "category", "priority"] as const;
 
 export interface ShareResult {
@@ -285,6 +287,8 @@ export async function applyShare(db: Db, obs: Observation, observationId: string
   await cs.by("freq", "site_id", known);
   await cs.by("neighbour", "site_id", known);
   const siteIds: string[] = [];
+  /** Each site's frequencies' channel numbers, as this share says them (said below, with its names). */
+  const numbered: { row: Row; site: Row[]; number: string; from: Source }[] = [];
   for (const [i, s] of obs.system.sites.entries()) {
     const id = ids[i];
     let site = siteMatch[i] ? await cs.get("site", siteMatch[i]!) : null;
@@ -294,7 +298,7 @@ export async function applyShare(db: Db, obs: Observation, observationId: string
     if (!site) {
       site = await cs.create("site", {
         system_id: sys, name: "", rfss: id.rfss ?? null, site: id.site ?? null, nac: id.nac ?? null,
-        modulation: s.modulation ?? "", bandplan: s.bandplan ? JSON.stringify(s.bandplan) : "", lat: null, lon: null, loc_source: "",
+        modulation: s.modulation ?? "", bandplan: s.bandplan ? JSON.stringify(s.bandplan) : "", color_code: "", lat: null, lon: null, loc_source: "",
         status: "heard", merged_into: null, first_heard: now, last_heard: now,
       });
     }
@@ -313,16 +317,27 @@ export async function applyShare(db: Db, obs: Observation, observationId: string
       const f = raster(hz);
       let row = freqs.find((x) => x.freq_hz === f && x.use === kind);
       if (!row) {
-        row = await cs.create("freq", { site_id: siteId, freq_hz: f, use: kind, first_heard: now, last_heard: now, grants: 0 });
+        row = await cs.create("freq", { site_id: siteId, freq_hz: f, use: kind, channel: "", first_heard: now, last_heard: now, grants: 0 });
         freqs.push(row);
       }
       await cs.stat("freq", row.id as string, { last_heard: now }, { grants });
+      return row;
     };
     for (const f of s.controlChannelsHz) await use(f, "control");
     const voice = new Map<number, number>();
     for (const f of s.voiceChannelsHz ?? []) voice.set(raster(f), 0);
     for (const v of s.heard?.voice ?? []) voice.set(raster(v.freqHz), (voice.get(raster(v.freqHz)) ?? 0) + v.grants);
     for (const [f, g] of voice) await use(f, "voice", g);
+    // Which channel each is: one number a frequency, the air's word before the config's.
+    if (NUMBERED.has(type)) {
+      const channel = new Map<number, { number: string; from: Source }>();
+      for (const [n, hz] of Object.entries(s.lcnTableHz ?? {})) channel.set(raster(hz), { number: String(Number(n)), from: "user" });
+      for (const c of s.heard?.channels ?? []) channel.set(raster(c.freqHz), { number: String(c.number), from: "air" });
+      for (const [f, c] of channel) {
+        const on = freqs.filter((x) => x.freq_hz === f);
+        numbered.push({ row: on.find((x) => x.channel) ?? on[0] ?? (await use(f, "voice")), site: freqs, ...c });
+      }
+    }
 
     // Neighbours it announces: linked, as announced sites if no one has shared them.
     for (const n of s.heard?.neighbours ?? []) {
@@ -345,11 +360,11 @@ export async function applyShare(db: Db, obs: Observation, observationId: string
         nb = sitesNow.find((x) => x.rfss === n.rfss && x.site === n.site) ?? null;
         if (!nb) {
           nb = await cs.create("site", {
-            system_id: sys, name: "", rfss: n.rfss, site: n.site, nac: null, modulation: "", bandplan: "", lat: null, lon: null, loc_source: "",
+            system_id: sys, name: "", rfss: n.rfss, site: n.site, nac: null, modulation: "", bandplan: "", color_code: "", lat: null, lon: null, loc_source: "",
             status: "announced", merged_into: null, first_heard: null, last_heard: null,
           });
           sitesNow.push(nb);
-          await cs.create("freq", { site_id: nb.id, freq_hz: raster(n.freqHz), use: "control", first_heard: now, last_heard: now, grants: 0 });
+          await cs.create("freq", { site_id: nb.id, freq_hz: raster(n.freqHz), use: "control", channel: "", first_heard: now, last_heard: now, grants: 0 });
           if (nc) await claim(cs, [nc], "site", nb.id as string);
         }
       }
@@ -385,16 +400,22 @@ export async function applyShare(db: Db, obs: Observation, observationId: string
   // ── names, and talkgroups ──
   const tgs = await cs.by("talkgroup", "system_id", [sys]);
   const byNumber = new Map(tgs.map((t) => [t.number as number, t]));
-  const names = await NameIndex.load(cs, [sys, ...siteIds, ...tgs.map((t) => t.id as string)]);
+  const names = await NameIndex.load(cs, [sys, ...siteIds, ...numbered.flatMap((x) => x.site.map((f) => f.id as string)), ...tgs.map((t) => t.id as string)]);
   // What the recorder had when it imported (only changes from it count).
-  const base = obs.directory && (await cs.resolve(obs.directory.id)) === sys ? await valuesAt(db, sys, obs.directory.rev, [(await cs.get("system", sys))!, ...(await cs.load("site", siteIds)), ...tgs]) : null;
+  const base = obs.directory && (await cs.resolve(obs.directory.id)) === sys ? await valuesAt(db, sys, obs.directory.rev, [(await cs.get("system", sys))!, ...(await cs.load("site", siteIds)), ...numbered.map((x) => x.row), ...tgs]) : null;
   const echo = (id: string, field: string, v: string) => base !== null && String(base.get(id)?.[field] ?? "") === v;
-  // A value the recorder took from here backs nothing, linked or not.
+  // A value the recorder took from here backs nothing, linked or not. (What it hears is its own, though it's what's here.)
   const say = async (kind: KindName, id: string, field: string, v: string | undefined, from: Source = "user") => {
-    if (v && from !== "directory" && !echo(id, field, v)) await names.assert(kind, id, field, v, obs.recorder, from);
+    if (v && from !== "directory" && (from === "air" || !echo(id, field, v))) await names.assert(kind, id, field, v, obs.recorder, from);
   };
   await say("system", sys, "name", obs.system.name, obs.system.nameSource);
   for (const [i, s] of obs.system.sites.entries()) await say("site", siteIds[i], "name", s.name, s.nameSource);
+  // A site's settings, by who says so: its colour code, which channel each frequency is (once on one frequency).
+  for (const [i, id] of ids.entries()) if (type === "dmr" && id.colorCode != null) await say("site", siteIds[i], "color_code", String(id.colorCode), obs.system.sites[i].heard?.identity?.colorCode != null ? "air" : "user");
+  for (const { row, site, number, from } of numbered) {
+    for (const f of site) if (f.id !== row.id) await names.retract("freq", f.id as string, "channel", number, obs.recorder);
+    await say("freq", row.id as string, "channel", number, from);
+  }
   const ensureTg = async (number: number, status: string) => {
     let t = byNumber.get(number);
     if (!t) {
@@ -441,7 +462,7 @@ export async function valuesAt(db: Db, sys: string, rev: number, now: Row[]): Pr
   const out = new Map(now.map((r) => [r.id as string, { ...r }]));
   const since = await db.all<{ record_id: string; field: string; before: string | null }>(
     `SELECT r.record_id, r.field, r.before FROM system_revs v CROSS JOIN revisions r ON r.changeset_id = v.changeset_id
-      WHERE v.system_id = ? AND v.rev > ? AND r.record_kind IN ('system', 'site', 'talkgroup') ORDER BY r.seq DESC`,
+      WHERE v.system_id = ? AND v.rev > ? AND r.record_kind IN ('system', 'site', 'freq', 'talkgroup') ORDER BY r.seq DESC`,
     [sys, rev],
   );
   for (const r of since) {

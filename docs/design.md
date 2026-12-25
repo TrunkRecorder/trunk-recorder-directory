@@ -481,9 +481,14 @@ evidence to fields, and each field shows its best-supported value.
     becomes a retirement proposal.
 - **Settings:**
   - **Which fields:** a talkgroup's mode, tag, category, priority; a site's modulation
-    and band plan.
+    and band plan, a DMR site's colour code, and which channel number each of a DMR or NXDN
+    site's frequencies is.
   - **How shares combine:** the value most independent sources assert in the last
     year wins.
+  - **Channel numbers:** a recorder says a number of one frequency (saying it of another
+    takes back the first). A number different recorders give to different frequencies is
+    left out of the config: a recorder with none learns it from the air, one with a wrong
+    one follows it.
   - **Exceptions:** a band plan learned from the air beats one typed in. A steward's
     lock beats everything.
 - **Text:**
@@ -757,11 +762,11 @@ database stays small. A sketch of the tables:
 ```
 networks(id, kind, wacn, name, …)
 systems(id, network_id, type, name, rev, created, updated, confidence)
-sites(id, system_id, name, rfss, site, nac, modulation, bandplan, lat, lon, loc_source, status /* heard|announced|retired */, …)
+sites(id, system_id, name, rfss, site, nac, modulation, bandplan, color_code /* DMR */, lat, lon, loc_source, status /* heard|announced|retired */, …)
 site_neighbours(site_id, neighbour_site_id, first_announced, last_announced)
 talkgroup_sites(talkgroup_id, site_id, grants, first_heard, last_heard)
 merge_proposals(id, a_id, b_id, evidence_json, score, status /* open|merged|rejected */, decided_by, changeset_id)
-site_freqs(site_id, freq_hz, use /* control|alt|voice|repeater */, first_heard, last_heard, grants)
+site_freqs(site_id, freq_hz, use /* control|alt|voice|repeater */, channel /* its number: DMR, NXDN */, first_heard, last_heard, grants)
 fcc_licenses(owner_kind, owner_id, freq_hz, call_sign, name, source)
 talkgroups(id, scope_kind, scope_id, number, alpha, description, mode, tag, category, priority, enc_seen, first_heard, last_heard, grants)
 agencies(id, name, fcc_name, lat, lon, …)

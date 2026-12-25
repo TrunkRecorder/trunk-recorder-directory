@@ -104,6 +104,15 @@ export class NameIndex {
     await this.choose(kind, id, field);
   }
 
+  /** `actor` no longer says `field` of record `id` is `value`: its support goes, and the field is empty when no one says anything of it any more. */
+  async retract(kind: KindName, id: string, field: string, value: string, actor: string): Promise<void> {
+    const mine = this.candidates(id, field).filter((c) => c.value === value).flatMap((c) => this.supporters(c.id as string)).filter((s) => s.actor === actor && !s.void);
+    if (!mine.length) return;
+    for (const s of mine) await this.cs.set("supporter", s.id as string, "void", 1);
+    await this.choose(kind, id, field);
+    if (!this.candidates(id, field).some((c) => this.score(c.id as string) > 0) && !this.locks.get(id)?.get(field)?.length) await this.cs.set(kind, id, field, "");
+  }
+
   /** Set the field to its locked value, or to the best-supported candidate if it leads by the margin. */
   async choose(kind: KindName, id: string, field: string): Promise<void> {
     const cs = this.cs;
