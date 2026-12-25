@@ -9,8 +9,8 @@
   --line: #e3e8ef;
   --accent: #0a7bd6;
   --accent-ink: #ffffff;
-  --primary: #0b1a2e;
-  --primary-hover: #1b3352;
+  --primary: #0a7bd6;
+  --primary-hover: #0969b8;
   --bad: #c9302c;
   --good: #16965c;
   --fair: #b7791f;
@@ -108,7 +108,7 @@ input, select { background: var(--panel); color: var(--ink); border: 1px solid v
 .btn { display: inline-flex; align-items: center; gap: .45em; background: var(--panel); color: var(--ink); border: 1px solid var(--line); border-radius: 999px; padding: 8px 16px; font: 600 14px/1.3 var(--sans); cursor: pointer; white-space: nowrap; transition: background .15s, box-shadow .15s, border-color .15s; }
 .btn:hover { text-decoration: none; border-color: color-mix(in srgb, var(--accent) 55%, var(--line)); }
 .btn.primary { background: var(--primary); border-color: var(--primary); color: var(--accent-ink); }
-.btn.primary:hover { background: var(--primary-hover); border-color: var(--primary-hover); box-shadow: var(--shadow-md); }
+.btn.primary:hover { background: var(--primary-hover); border-color: var(--primary-hover); }
 .btn:disabled { opacity: 0.5; cursor: default; }
 .banner { padding: 10px 14px; border: 1px solid var(--line); border-left: 3px solid var(--accent); border-radius: var(--radius); background: var(--panel); }
 .banner.bad { border-left-color: var(--bad); }
@@ -143,7 +143,7 @@ fieldset { border: 0; margin: 0; padding: 0; }
 .linkish { background: none; border: 0; padding: 0; color: var(--accent); font: inherit; cursor: pointer; }
 .linkish:hover { text-decoration: underline; }
 .card.focus { border-color: var(--accent); }
-.level { font-size: 13px; font-weight: 600; padding: 1px 9px; border-radius: 999px; border: 1px solid currentColor; }
+.level { font-size: 12.5px; font-weight: 600; padding: 1px 9px; border-radius: 999px; background: color-mix(in srgb, currentColor 14%, transparent); }
 .level-strong, .level-good { color: var(--good); }
 .level-fair { color: var(--fair); }
 .level-weak, .level-unlikely { color: var(--bad); }
@@ -354,3 +354,93 @@ fieldset { border: 0; margin: 0; padding: 0; }
   .map-panel.open .mode-sub { display: block; }
   .state-list { grid-template-columns: 1fr 1fr; }
 }
+
+/* A quieter look (after the first pass read as heavy): one accent, used sparingly. A list's rows are plain lines with
+   a tinted Add, not boxes with a solid one; the solid button is kept for the one thing picked and a system's page. */
+.map-panel { padding: 12px; gap: 10px; border-radius: 16px; background: color-mix(in srgb, var(--panel) 97%, transparent); box-shadow: 0 1px 2px rgb(11 26 46 / 0.06), 0 12px 32px -12px rgb(11 26 46 / 0.22); }
+
+/* The switch: a segmented control. */
+.modes { gap: 4px; padding: 4px; border-radius: 13px; background: color-mix(in srgb, var(--ink) 6%, transparent); }
+.mode { border: 0; border-radius: 10px; padding: 9px 11px 10px; gap: 2px; color: var(--muted); }
+.mode:hover { color: var(--text); }
+.mode.on { background: var(--panel); color: var(--text); box-shadow: 0 1px 2px rgb(11 26 46 / 0.12), 0 0 0 1px color-mix(in srgb, var(--ink) 7%, transparent); }
+.mode-top b { font-size: 15px; font-weight: 600; color: inherit; }
+.mode.on .mode-top b { color: var(--ink); }
+.mode-top .dot, .mode-top .ring { width: 9px; height: 9px; }
+.mode-top .dot { background: currentColor; }
+.mode-top .ring { border-color: currentColor; border-width: 1.75px; }
+.mode.on .mode-top .dot { background: var(--accent); }
+.mode.on .mode-top .ring { border-color: var(--accent); }
+.mode-n { padding: 0 7px; font-size: 12.5px; font-weight: 600; background: color-mix(in srgb, var(--ink) 8%, transparent); color: var(--muted); }
+.mode.on .mode-n { background: color-mix(in srgb, var(--accent) 16%, transparent); color: var(--accent); }
+.mode-sub { font-size: 12.5px; }
+
+/* The tools: small and plain. */
+.tools { gap: 6px; }
+.tools .chip { padding: 4px 11px; font-size: 13.5px; font-weight: 500; color: var(--text); background: none; }
+.tools .chip:hover { border-color: color-mix(in srgb, var(--ink) 30%, var(--line)); }
+.tools .chip.on { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); background: color-mix(in srgb, var(--accent) 8%, transparent); }
+
+/* Rows: a name in ink, a line of facts, and Add. In the map's panel they're lines of a list, not boxes. */
+.sys-row .card-title { color: var(--ink); font-size: 15px; font-weight: 600; letter-spacing: -.005em; }
+.sys-row .card-title:hover { text-decoration: none; }
+.sys-row:hover .card-title { color: var(--accent); }
+.facts { font-size: 13.5px; color: var(--muted); gap: 2px 10px; }
+.facts .type-badge, .facts .kind-badge { font-size: 13px; font-weight: 500; color: var(--text); }
+.facts .kind-badge { padding: 0; border: 0; }
+.facts .mono { font-size: 12.5px; }
+.map-panel .cards { gap: 0; }
+.map-panel .sys-row { border: 0; border-radius: 10px; background: none; padding: 10px 8px 10px 10px; position: relative; }
+.map-panel .sys-row + .sys-row::before { content: ""; position: absolute; top: 0; left: 10px; right: 8px; border-top: 1px solid var(--line); }
+.map-panel .sys-row:hover, .map-panel .sys-row.focus { background: color-mix(in srgb, var(--accent) 8%, transparent); }
+.map-panel .sys-row:hover::before, .map-panel .sys-row.focus::before, .map-panel .sys-row:hover + .sys-row::before, .map-panel .sys-row.focus + .sys-row::before { border-color: transparent; }
+.map-panel h2 { font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); margin: 8px 10px 0; }
+
+/* Add in a row: tinted, the accent as its text. Solid only where it's the main thing (what's picked, a system's page). */
+.add .btn { font-weight: 600; }
+.add.compact .btn.primary { background: color-mix(in srgb, var(--accent) 11%, transparent); border-color: transparent; color: var(--accent); padding: 6px 12px; font-size: 13.5px; }
+.add.compact .btn.primary:hover { background: color-mix(in srgb, var(--accent) 20%, transparent); border-color: transparent; }
+.add.compact .add-main { padding-right: 8px; }
+.add.compact .add-more { padding: 6px 9px 6px 6px; }
+.add.compact .add-plus { width: 12px; height: 12px; }
+.sys-row:hover .add.compact .btn.primary { background: color-mix(in srgb, var(--accent) 18%, transparent); }
+.add.wide .btn { padding: 10px 16px; font-size: 15px; }
+
+/* What's picked: a light tint and a thin accent line, its name in ink. */
+.card.picked { gap: 9px; padding: 14px; border: 1px solid color-mix(in srgb, var(--accent) 40%, var(--line)); background: color-mix(in srgb, var(--accent) 5%, var(--panel)); border-radius: 12px; }
+.picked-title { font-size: 18px; font-weight: 650; }
+.picked-title:hover { text-decoration: none; color: var(--accent); }
+.picked-note { color: var(--muted); font-size: 13.5px; }
+.picked-more { font-size: 13.5px; font-weight: 500; }
+
+/* Your location, the signal's key, and what's shown too far out to list. */
+.here { font-size: 13.5px; color: var(--muted); padding: 0 2px; }
+.here-dot { width: 8px; height: 8px; box-shadow: 0 0 0 3px color-mix(in srgb, var(--ink) 14%, transparent); }
+.levels { padding: 0 2px; }
+.overview { padding: 8px 10px 4px; }
+.overview p { font-size: 14px; color: var(--muted); }
+.overview .empty { font-size: 15px; }
+.big-n { font-size: 40px; font-weight: 650; }
+.big-label { font-size: 16px; font-weight: 600; }
+.state-list { gap: 0 6px; }
+.state-list button { padding: 5px 10px; font-size: 14px; color: var(--text); }
+.state-list button:hover { color: var(--accent); background: color-mix(in srgb, var(--accent) 8%, transparent); }
+.state-n { font-size: 12.5px; }
+
+/* The header and the dialog, in step. */
+.top-search input { border-color: transparent; background: color-mix(in srgb, var(--ink) 6%, transparent); }
+.top-search input:focus { background: var(--panel); border-color: var(--accent); outline: none; }
+.top-cta { padding: 7px 14px; font-size: 13.5px; }
+.add-choice { padding: 14px 16px; }
+.add-choice b { font-size: 15px; }
+.add-choice .btn { padding: 8px 20px; font-size: 14.5px; }
+.add-ask { font-size: 15px; }
+.add-lede { color: var(--muted); font-size: 14.5px; }
+.modal-head h3 { font-size: 18px; letter-spacing: -.01em; }
+@media (max-width: 760px) {
+  .map-panel { border-radius: 18px 18px 0 0; background: var(--panel); padding: 4px 10px 12px; }
+  .mode { padding: 8px 10px; }
+}
+
+/* (A paragraph in a stack is spaced by the stack.) */
+.stack > p { margin: 0; }
