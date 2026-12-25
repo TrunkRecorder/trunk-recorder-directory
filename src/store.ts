@@ -28,8 +28,8 @@ interface Kind {
 
 export const KINDS: Record<string, Kind> = {
   system: { table: "systems", key: "id", prefix: "sys", fields: ["type", "name", "wacn", "sys_id", "status", "merged_into", "lat", "lon", "created_at"], stats: ["updated_at"], of: "id" },
-  site: { table: "sites", key: "id", prefix: "site", fields: ["system_id", "name", "rfss", "site", "nac", "modulation", "bandplan", "lat", "lon", "loc_source", "status", "merged_into"], stats: ["first_heard", "last_heard"], of: "system_id" },
-  freq: { table: "site_freqs", key: "id", prefix: "fq", fields: ["site_id", "freq_hz", "use"], stats: ["first_heard", "last_heard", "grants"], of: "site_id" },
+  site: { table: "sites", key: "id", prefix: "site", fields: ["system_id", "name", "rfss", "site", "nac", "modulation", "bandplan", "color_code", "lat", "lon", "loc_source", "status", "merged_into"], stats: ["first_heard", "last_heard"], of: "system_id" },
+  freq: { table: "site_freqs", key: "id", prefix: "fq", fields: ["site_id", "freq_hz", "use", "channel"], stats: ["first_heard", "last_heard", "grants"], of: "site_id" },
   neighbour: { table: "site_neighbours", key: "id", prefix: "nb", fields: ["site_id", "neighbour_id"], stats: ["first_heard", "last_heard"], of: "site_id" },
   talkgroup: { table: "talkgroups", key: "id", prefix: "tg", fields: ["system_id", "number", "alpha", "description", "mode", "tag", "category", "priority", "status", "merged_into"], stats: ["first_heard", "last_heard", "grants", "encrypted"], of: "system_id" },
   license: { table: "fcc_licenses", key: "id", prefix: "lic", fields: ["system_id", "freq_hz", "call_sign", "name", "source"], stats: [], of: "system_id" },

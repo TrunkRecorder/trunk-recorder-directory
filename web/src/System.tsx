@@ -211,6 +211,7 @@ function Sites(props: { sys: SystemView }) {
         </table>
       </div>
     );
+  const dmr = props.sys.type === "dmr";
   return (
     <div className="table-wrap">
       <table>
@@ -219,7 +220,7 @@ function Sites(props: { sys: SystemView }) {
             <th>Site</th>
             <th>Control channels</th>
             <th>Voice</th>
-            <th>NAC</th>
+            <th>{dmr ? "CC" : "NAC"}</th>
             <th>Heard</th>
             <th>Neighbours</th>
           </tr>
@@ -232,8 +233,10 @@ function Sites(props: { sys: SystemView }) {
                 {s.status === "announced" && <span className="tag" title="A neighbouring site's control channel announces it; no one has shared it yet">announced</span>}
               </td>
               <td className="mono">{s.controlChannelsHz.map(mhz).join(", ")}</td>
-              <td className="muted">{s.voiceChannelsHz.length || "—"}</td>
-              <td className="mono">{hex(s.nac)}</td>
+              <td className="muted" title={Object.entries(s.lcnTableHz).map(([n, hz]) => `Channel ${n}: ${mhz(hz)} MHz`).join("\n") || undefined}>
+                {s.voiceChannelsHz.length || "—"}
+              </td>
+              <td className="mono">{dmr ? (s.colorCode ?? "—") : hex(s.nac)}</td>
               <td className="muted small">
                 {s.status === "heard" ? ago(s.lastHeard) : "not yet"}
               </td>

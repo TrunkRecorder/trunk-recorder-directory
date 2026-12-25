@@ -16,6 +16,8 @@ export interface SiteIdentity {
   sysId?: number | null;
   rfss?: number | null;
   site?: number | null;
+  /** DMR. */
+  colorCode?: number | null;
 }
 
 /** A site as TRP's config has it. */
@@ -31,6 +33,8 @@ export interface ObservedSite {
   voiceChannelsHz?: number[];
   modulation?: string;
   bandplan?: Record<string, unknown> | null;
+  /** DMR, NXDN: its channel numbers' frequencies, as the config has them. */
+  lcnTableHz?: Record<string, number>;
   /** What the recorder heard there (its decode, this run). */
   heard?: {
     identity?: SiteIdentity;
@@ -38,6 +42,8 @@ export interface ObservedSite {
     controlChannelHz?: number | null;
     /** Voice channels granted, with how many grants. */
     voice?: { freqHz: number; grants: number }[];
+    /** DMR, NXDN: channel numbers' frequencies learned from the air, beyond the config's. */
+    channels?: { number: number; freqHz: number }[];
     /** Neighbouring sites the control channel announces: absent WACN or SysID, the announcing site's (another's: a neighbouring system's site). */
     neighbours?: { wacn?: number | null; sysId?: number | null; rfss: number; site: number; freqHz: number }[];
     /** Call signs heard on the air (Motorola's base station ID). */
@@ -121,6 +127,7 @@ export function parseObservation(x: unknown): Observation {
     if (isInt(r.sysId, 0, 0xffff)) out.sysId = r.sysId;
     if (isInt(r.rfss, 0, 255)) out.rfss = r.rfss;
     if (isInt(r.site, 0, 255)) out.site = r.site;
+    if (isInt(r.colorCode, 0, 15)) out.colorCode = r.colorCode;
     return out;
   };
   const freqs = (v: unknown) => (Array.isArray(v) ? v.filter(isFreq).slice(0, MAX_FREQS) : []);
@@ -138,10 +145,12 @@ export function parseObservation(x: unknown): Observation {
       voiceChannelsHz: freqs(s.voiceChannelsHz),
       modulation: str(s.modulation, 16),
       bandplan: s.bandplan && typeof s.bandplan === "object" ? s.bandplan : null,
+      lcnTableHz: Object.fromEntries(Object.entries(s.lcnTableHz && typeof s.lcnTableHz === "object" ? s.lcnTableHz : {}).filter(([n, hz]) => /^\d{1,5}$/.test(n) && isInt(Number(n), 0, 0xffff) && isFreq(hz)).slice(0, MAX_FREQS)),
       heard: h && {
         identity: ident(h.identity),
         controlChannelHz: isFreq(h.controlChannelHz) ? h.controlChannelHz : null,
         voice: (Array.isArray(h.voice) ? h.voice : []).filter((v) => isFreq(v?.freqHz) && isInt(v?.grants)).slice(0, MAX_FREQS),
+        channels: (Array.isArray(h.channels) ? h.channels : []).filter((c) => isInt(c?.number, 0, 0xffff) && isFreq(c?.freqHz)).map((c) => ({ number: c.number, freqHz: c.freqHz })).slice(0, MAX_FREQS),
         neighbours: (Array.isArray(h.neighbours) ? h.neighbours : [])
           .filter((n) => isInt(n?.rfss, 0, 255) && isInt(n?.site, 0, 255) && isFreq(n?.freqHz))
           .map((n) => ({ wacn: isInt(n.wacn, 0, 0xfffff) ? n.wacn : null, sysId: isInt(n.sysId, 0, 0xffff) ? n.sysId : null, rfss: n.rfss, site: n.site, freqHz: n.freqHz }))

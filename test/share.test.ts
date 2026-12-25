@@ -2,6 +2,7 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import type { ObservedSite } from "../src/observation.ts";
 import { ARLINGTON, DC, DENVER, directory, obs, p25Site, recorder } from "./helpers.ts";
 
 const smartnet = (sysId: number, cc: number) => ({ controlChannelsHz: [cc], expect: { sysId }, heard: { identity: { sysId }, controlChannelHz: cc } });
@@ -174,4 +175,67 @@ test("a hidden system's own identity still finds it, and it stays hidden (a take
   const b = await d.share(obs(recorder(), [p25Site(1, 1, 851e6, { wacn: 0xbee05 })]));
   assert.equal(b.json.system, a.json.system);
   assert.equal((await d.get(`/systems/${a.json.system}`)).status, 404);
+});
+
+/** A DMR site as TRP shares it: `table`, its config's channel numbers; `learned`, those from the air. */
+const dmrSite = (site: number, cc: number, colorCode: number | null, learned: [number, number][] = [], table: Record<string, number> = {}): ObservedSite => ({
+  controlChannelsHz: [cc],
+  expect: { site },
+  ...(Object.keys(table).length ? { lcnTableHz: table } : {}),
+  heard: { identity: { site, colorCode }, controlChannelHz: cc, voice: [], channels: learned.map(([number, freqHz]) => ({ number, freqHz })), good: 100, bad: 0 },
+});
+const dmr = (r: string, site: ObservedSite, more: object = {}) => obs(r, [], { system: { type: "dmr", name: "", sites: [site] }, ...more });
+const imported = async (d: ReturnType<typeof directory>, id: string) => (await d.get(`/systems/${id}/config`)).json.system.sites[0];
+
+test("a DMR site's colour code and channel numbers: kept, and in the config it's added with", async () => {
+  const d = directory();
+  const a = await d.share(dmr(recorder(), dmrSite(2, 451_875_000, 3, [[7, 452_462_500], [1, 451_875_000]], { "9": 452_700_000, x: 1, "10": 5 })));
+  assert.equal(a.status, 201, JSON.stringify(a.json));
+  const site = await imported(d, a.json.system);
+  assert.equal(site.colorCode, 3);
+  assert.deepEqual(site.lcnTableHz, { "1": 451_875_000, "7": 452_462_500, "9": 452_700_000 });
+  assert.deepEqual([site.controlChannelsHz, site.voiceChannelsHz], [[451_875_000], [452_462_500, 452_700_000]], "a numbered channel is one of the site's; its control channel isn't a voice one too");
+  // Before they were known: not in that version.
+  assert.deepEqual((await d.get(`/systems/${a.json.system}?rev=0`)).json.sites?.[0]?.lcnTableHz ?? {}, {});
+  // Colour code 0 is one; a share with none takes nothing away.
+  const zero = await d.share(dmr(recorder(), dmrSite(1, 460_000_000, 0), { cell: DENVER }));
+  await d.share(dmr(recorder(), dmrSite(1, 460_000_000, null), { cell: DENVER, directory: { id: zero.json.system, rev: 1 } }));
+  assert.equal((await imported(d, zero.json.system)).colorCode, 0);
+});
+
+test("a recorder that learns a channel is elsewhere takes its word back; two that disagree leave the number out", async () => {
+  const d = directory();
+  const [r1, r2] = [recorder(), recorder()];
+  const first = await d.share(dmr(r1, dmrSite(2, 451_875_000, 3, [[7, 452_462_500]])));
+  const id = first.json.system;
+  const linked = { directory: { id, rev: first.json.rev } };
+  await d.share(dmr(r1, dmrSite(2, 451_875_000, 3, [[7, 452_700_000]]), linked));
+  assert.deepEqual((await imported(d, id)).lcnTableHz, { "7": 452_700_000 });
+  await d.share(dmr(r2, dmrSite(2, 451_875_000, 3, [[7, 453_000_000]]), linked));
+  assert.equal((await imported(d, id)).lcnTableHz, undefined, "which it is isn't known");
+  await d.share(dmr(r2, dmrSite(2, 451_875_000, 3, [[7, 452_700_000]]), linked));
+  assert.deepEqual((await imported(d, id)).lcnTableHz, { "7": 452_700_000 });
+});
+
+test("a channel table imported from here backs nothing; what the air says does, though it's the same", async () => {
+  const d = directory();
+  const a = await d.share(dmr(recorder(), dmrSite(2, 451_875_000, 3, [[7, 452_462_500]])));
+  const linked = { directory: { id: a.json.system, rev: a.json.rev } };
+  const backing = () => (d.db.raw.prepare("SELECT COUNT(*) AS n FROM supporters s JOIN candidates c ON c.id = s.candidate_id WHERE c.field = 'channel' AND s.void = 0").get() as { n: number }).n;
+  await d.share(dmr(recorder(), dmrSite(2, 451_875_000, null, [], { "7": 452_462_500 }), linked));
+  assert.equal(backing(), 1);
+  const r = recorder();
+  await d.share(dmr(r, dmrSite(2, 451_875_000, null, [[7, 452_462_500]]), linked));
+  assert.equal(backing(), 2);
+  // Said again: nothing changes.
+  const rev = d.db.raw.prepare("SELECT COUNT(*) AS n FROM revisions").get();
+  await d.share(dmr(r, dmrSite(2, 451_875_000, null, [[7, 452_462_500]]), linked));
+  assert.deepEqual(d.db.raw.prepare("SELECT COUNT(*) AS n FROM revisions").get(), rev);
+});
+
+test("a P25 site's channel numbers aren't kept: its band plan says them", async () => {
+  const d = directory();
+  const a = await d.share(obs(recorder(), [p25Site(1, 1, 851e6, { lcnTableHz: { "7": 852e6 } })]));
+  const site = await imported(d, a.json.system);
+  assert.deepEqual([site.lcnTableHz, site.colorCode], [undefined, undefined]);
 });

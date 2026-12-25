@@ -107,3 +107,16 @@ test("history shows the merge on both systems, and the gone one's old versions s
   assert.deepEqual(view.json.sites.map((x: any) => [x.rfss, x.site, x.status]), [[1, 1, "heard"], [1, 2, "announced"]], "a before the merge");
   void before;
 });
+
+test("two records of one DMR site: the one kept takes the colour code and channel numbers it lacks", async () => {
+  const d = directory();
+  const site = (extra: object) => ({ controlChannelsHz: [451_875_000], expect: { site: 2 }, heard: { identity: { site: 2, ...extra }, controlChannelHz: 451_875_000, voice: [{ freqHz: 452_462_500, grants: 1 }] } });
+  const share = (s: any, cell: string) => d.share(obs(recorder(), [], { cell, system: { type: "dmr", name: "", sites: [s] } }));
+  const a = await share(site({}), DC);
+  const far = site({ colorCode: 3 });
+  const b = await share({ ...far, heard: { ...far.heard, channels: [{ number: 7, freqHz: 452_462_500 }] } }, DENVER);
+  assert.notEqual(a.json.system, b.json.system);
+  assert.equal((await d.post("/merges", { a: a.json.system, b: b.json.system })).status, 200);
+  const cfg = (await d.get(`/systems/${a.json.system}/config`)).json.system.sites;
+  assert.deepEqual(cfg.map((s: any) => [s.colorCode, s.lcnTableHz]), [[3, { "7": 452_462_500 }]]);
+});

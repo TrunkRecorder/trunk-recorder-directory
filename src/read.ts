@@ -15,6 +15,10 @@ export interface SiteView {
   status: string;
   modulation: string;
   bandplan: unknown;
+  /** DMR. */
+  colorCode: number | null;
+  /** DMR, NXDN: its channel numbers' frequencies, Hz, those known (in TRP's terms). */
+  lcnTableHz: Record<string, number>;
   lat: number | null;
   lon: number | null;
   controlChannelsHz: number[];
@@ -150,6 +154,9 @@ function systemView(recs: Records): SystemView | null {
       status: x.status as string,
       modulation: x.modulation as string,
       bandplan: x.bandplan ? JSON.parse(x.bandplan as string) : null,
+      // (None: '', or, at a version before it was kept, nothing.)
+      colorCode: x.color_code ? Number(x.color_code) : null,
+      lcnTableHz: channelTable(freqs, x.id as string),
       lat: x.lat as number | null,
       lon: x.lon as number | null,
       controlChannelsHz: channels(freqs, x.id as string, "control"),
@@ -188,6 +195,16 @@ function systemView(recs: Records): SystemView | null {
 
 /** A site's channels of one use, each once (a site merged into it may have brought the same one), lowest first. */
 const channels = (freqs: Row[], siteId: string, use: string) => [...new Set(freqs.filter((f) => f.site_id === siteId && f.use === use).map((f) => f.freq_hz as number))].sort((a, b) => a - b);
+
+/**
+ * A site's channel numbers' frequencies. A number said of two frequencies is left out: recorders disagree, and one
+ * given a wrong frequency follows it, where one given none learns it from the air.
+ */
+function channelTable(freqs: Row[], siteId: string): Record<string, number> {
+  const by = new Map<string, Set<number>>();
+  for (const f of freqs) if (f.site_id === siteId && f.channel) by.set(f.channel as string, (by.get(f.channel as string) ?? new Set<number>()).add(f.freq_hz as number));
+  return Object.fromEntries([...by].filter(([, hz]) => hz.size === 1).map(([n, hz]) => [n, [...hz][0]]));
+}
 
 /** A system, as it is or was at version `rev`. Null: no such system. A merged one says what it went into. */
 export async function getSystem(db: Db, id: string, rev?: number): Promise<SystemView | null> {
@@ -291,6 +308,8 @@ export function trpSystem(s: SystemView, sites?: string[]): Record<string, unkno
       },
       voiceChannelsHz: x.voiceChannelsHz,
       ...(x.bandplan && typeof x.bandplan === "object" ? (x.bandplan as object) : {}),
+      ...(x.colorCode != null ? { colorCode: x.colorCode } : {}),
+      ...(Object.keys(x.lcnTableHz).length ? { lcnTableHz: x.lcnTableHz } : {}),
       directoryId: x.id,
     })),
   };
@@ -437,7 +456,7 @@ export async function diff(db: Db, id: string, from: number, to: number) {
   const tgKey = (t: TalkgroupView) => JSON.stringify([t.alpha, t.description, t.mode, t.tag, t.category, t.priority, t.status]);
   const ma = new Map(ta.map((t) => [t.number, t]));
   const mb = new Map(tb.map((t) => [t.number, t]));
-  const siteKey = (s: SiteView) => JSON.stringify([s.name, s.status, s.controlChannelsHz, s.voiceChannelsHz]);
+  const siteKey = (s: SiteView) => JSON.stringify([s.name, s.status, s.controlChannelsHz, s.voiceChannelsHz, s.colorCode, s.lcnTableHz]);
   const sa = new Map(a.sites.map((s) => [s.id, s]));
   const sb = new Map(b.sites.map((s) => [s.id, s]));
   return {

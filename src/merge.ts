@@ -121,10 +121,12 @@ async function readLinks(cs: ChangeSet, sites: Row[]): Promise<void> {
 async function absorbSite(cs: ChangeSet, gone: Row, twin: Row): Promise<void> {
   const id = gone.id as string;
   const twinId = twin.id as string;
-  const have = new Set((await cs.by("freq", "site_id", [twinId])).map((f) => `${f.use}:${f.freq_hz}`));
+  const have = new Map((await cs.by("freq", "site_id", [twinId])).map((f) => [`${f.use}:${f.freq_hz}`, f]));
   for (const f of await cs.by("freq", "site_id", [id])) {
     // A channel both had is the twin's already.
-    if (!have.has(`${f.use}:${f.freq_hz}`)) await cs.set("freq", f.id as string, "site_id", twinId);
+    const same = have.get(`${f.use}:${f.freq_hz}`);
+    if (!same) await cs.set("freq", f.id as string, "site_id", twinId);
+    else if (!same.channel && f.channel) await cs.set("freq", same.id as string, "channel", f.channel);
   }
   for (const n of new Set([...(await cs.by("neighbour", "site_id", [id])), ...(await cs.by("neighbour", "neighbour_id", [id]))])) {
     if (n.site_id === id) await cs.set("neighbour", n.id as string, "site_id", twinId);
@@ -132,7 +134,7 @@ async function absorbSite(cs: ChangeSet, gone: Row, twin: Row): Promise<void> {
   }
   for (const c of await cs.by("claim", "record_id", [id])) await cs.set("claim", c.id as string, "record_id", twinId);
   if (twin.status === "announced" && gone.status === "heard") await cs.set("site", twinId, "status", "heard");
-  for (const f of ["name", "nac", "rfss", "site"] as const) if (twin[f] == null || twin[f] === "") if (gone[f] != null && gone[f] !== "") await cs.set("site", twinId, f, gone[f]);
+  for (const f of ["name", "nac", "rfss", "site", "color_code"] as const) if (twin[f] == null || twin[f] === "") if (gone[f] != null && gone[f] !== "") await cs.set("site", twinId, f, gone[f]);
   await cs.set("site", id, "status", "merged");
   await cs.set("site", id, "merged_into", twinId);
   await cs.create("redirect", { id, new_id: twinId });

@@ -54,7 +54,7 @@ export async function licensedSystem(db: Db, fcc: Db, places: Places | undefined
     return n > 1 && base ? `${base} ${n}` : base;
   };
   const sites: SiteView[] = spots.map(({ rs, hz }, i) => ({
-    id: `${id}-${i + 1}`, name: nameOf(rs[0]), rfss: null, site: null, nac: null, status: "licensed", modulation: "", bandplan: null,
+    id: `${id}-${i + 1}`, name: nameOf(rs[0]), rfss: null, site: null, nac: null, status: "licensed", modulation: "", bandplan: null, colorCode: null, lcnTableHz: {},
     lat: round(rs[0].lat), lon: round(rs[0].lon), controlChannelsHz: [], voiceChannelsHz: [], licensedHz: hz, neighbours: [], firstHeard: null, lastHeard: null,
   }));
   const licenses: SystemView["licenses"] = {};

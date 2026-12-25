@@ -71,8 +71,8 @@ test("TRP's config: modulation it knows, band plan in its terms, licenses not th
     id: "sys_x", rev: 3, type: "smartnet", name: "Big County!", wacn: null, sysId: 0x1234, status: "active", mergedInto: null, lat: null, lon: null, createdAt: 0, updatedAt: 0, talkgroupCount: 0,
     licenses: { "851000000": { callSign: "WAAA111", name: "", source: "user" }, "852000000": { callSign: "WBBB222", name: "B", source: "air" } },
     sites: [
-      { id: "site_a", name: "", rfss: null, site: null, nac: null, status: "heard", modulation: "fm", bandplan: { bandplan: "800_reband" }, lat: null, lon: null, controlChannelsHz: [851e6], voiceChannelsHz: [], neighbours: [], firstHeard: 0, lastHeard: 0 },
-      { id: "site_b", name: "", rfss: null, site: null, nac: null, status: "retired", modulation: "qpsk", bandplan: null, lat: null, lon: null, controlChannelsHz: [852e6], voiceChannelsHz: [], neighbours: [], firstHeard: 0, lastHeard: 0 },
+      { id: "site_a", name: "", rfss: null, site: null, nac: null, status: "heard", modulation: "fm", bandplan: { bandplan: "800_reband" }, colorCode: null, lcnTableHz: {}, lat: null, lon: null, controlChannelsHz: [851e6], voiceChannelsHz: [], neighbours: [], firstHeard: 0, lastHeard: 0 },
+      { id: "site_b", name: "", rfss: null, site: null, nac: null, status: "retired", modulation: "qpsk", bandplan: null, colorCode: null, lcnTableHz: {}, lat: null, lon: null, controlChannelsHz: [852e6], voiceChannelsHz: [], neighbours: [], firstHeard: 0, lastHeard: 0 },
     ],
   } as never;
   const c = trpSystem(sys) as any;
