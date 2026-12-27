@@ -10,6 +10,7 @@ import { ChangesetPage } from "./Changeset.tsx";
 import { get, titleCase, type PlaceHit, type SearchHit } from "./api.ts";
 import { ExplorePage, latLon } from "./Explore.tsx";
 import { withQuery } from "./filters.tsx";
+import { PlanPage } from "./Plan.tsx";
 import { go, Link, useRoute } from "./router.tsx";
 import { placeOnMap, SearchPage } from "./Search.tsx";
 import { SystemPage } from "./System.tsx";
@@ -141,6 +142,7 @@ function App() {
   // (The map was /map: it's the home page now, its links still work.)
   else if (path === "/map") page = <Redirect to={`/${location.search}`} />;
   else if (path.startsWith("/browse")) page = <BrowsePage path={path} query={query} />;
+  else if (path === "/plan") page = <PlanPage query={query} />;
   else if (path === "/search") page = <SearchPage key={query.get("q") ?? ""} query={query} />;
   else [page, wide] = [<ExplorePage query={query} />, true];
   const nav = (to: string, label: string, on: boolean) => (
@@ -189,6 +191,7 @@ function App() {
                 <h5>Directory</h5>
                 <Link to="/">Map</Link>
                 <Link to="/browse">Browse by place</Link>
+                <Link to="/plan">Plan SDRs</Link>
                 <a href="https://github.com/TrunkRecorder/trunk-recorder-directory#the-api">API</a>
               </div>
               <div>

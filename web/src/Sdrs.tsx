@@ -3,11 +3,14 @@
 // chosen (a recorder follows one site; a simulcast site is one), optimized
 // (the fewest devices, each at the lowest rate that holds its channels) or at
 // one rate, a band plan
-// of each device's span over the channels it holds, and a table of each.
+// of each device's span over the channels it holds, and a table of each. The
+// same for several systems at once (Plan.tsx), which this leads to.
 
 import { useMemo, useState } from "react";
-import { channelCount, channelsOf, counts, DEVICES, optimize, planSdrs, ratesOf, type Channel, type Window } from "../../src/sdrplan.ts";
-import { mhz, siteLabel, type SystemView } from "./api.ts";
+import { channelCount, counts, DEVICES, ratesOf, type Channel, type Window } from "../../src/sdrplan.ts";
+import { mhz, siteLabel, type SiteView, type SystemView } from "./api.ts";
+import { choosableSites, DEFAULTS, planFor, plannedChannels, planPath, type Settings } from "./plan.ts";
+import { Link } from "./router.tsx";
 
 /** Each device's colour, by its place in the plan. */
 const COLORS = ["#2f7ff5", "#e08a1e", "#1f9e74", "#d2457a", "#8e5bd6", "#c2a400", "#0fa3b1", "#e4572e"];
@@ -17,32 +20,12 @@ const msps = (r: number) => `${(r / 1e6).toLocaleString(undefined, { maximumFrac
 /** Frequency ranges this far apart are drawn apart (700 and 800 MHz in one system). */
 const BAND_GAP_HZ = 20e6;
 
+/** A system's "SDRs needed" tab. */
 export function SdrPlanner(props: { sys: SystemView }) {
-  const planned = props.sys.sites.filter((s) => channelsOf(s).length);
-  const heard = planned.filter((s) => s.status === "heard");
-  const choosable = heard.length ? heard : planned;
+  const choosable = choosableSites(props.sys);
   const [sites, setSites] = useState<string[]>(() => choosable.slice(0, 1).map((s) => s.id));
-  const [deviceKey, setDeviceKey] = useState("rtlsdr");
-  const device = DEVICES.find((d) => d.key === deviceKey) ?? DEVICES[0];
-  // 0: optimized (the fewest devices, each at the lowest rate that holds its channels); else one rate for all.
-  const [rateHz, setRateHz] = useState(0);
-  const [stretch, setStretch] = useState(false);
-  const offered = ratesOf(device, stretch);
-  const rate = offered.includes(rateHz) ? rateHz : 0;
-
-  const channels = useMemo<Channel[]>(
-    () =>
-      props.sys.sites
-        .filter((s) => sites.includes(s.id))
-        .flatMap(channelsOf),
-    [props.sys, sites],
-  );
-  const plan = useMemo(() => (rate ? planSdrs(channels, device, rate) : optimize(channels, device, { stretch })), [channels, device, rate, stretch]);
-  const others = useMemo(() => counts(channels, stretch), [channels, stretch]);
-  const used = [...new Set(plan.windows.map((w) => w.rateHz))].sort((a, b) => a - b);
-  const ofKind = (k: Channel["kind"]) => new Set(channels.filter((c) => c.kind === k).map((c) => c.hz)).size;
-  const voice = ofKind("voice");
-  const held = (["control", "voice", "licensed"] as const).filter((k) => ofKind(k) || (k === "voice" && ofKind("control"))).map((k) => channelCount(k, ofKind(k)));
+  const [settings, setSettings] = useState<Settings>(DEFAULTS);
+  const channels = useMemo(() => plannedChannels(props.sys, sites), [props.sys, sites]);
 
   if (!choosable.length) return <p className="muted">No channels known yet, so there's nothing to plan.</p>;
   return (
@@ -52,10 +35,59 @@ export function SdrPlanner(props: { sys: SystemView }) {
         one), so choose the site you can receive. By Trunk Recorder Pro's rules: each device records its sample rate less a 75 kHz guard at each edge, and no
         channel sits on its centre.
       </p>
+      {choosable.length > 1 && <SiteChips sites={choosable} chosen={sites} onChange={setSites} />}
+      <div className="row plan-more">
+        <Link to={planPath([{ id: props.sys.id, sites }], settings)} className="btn">
+          + Add another system
+        </Link>
+        <span className="muted small">Recording more than one? They can share SDRs: plan them together.</span>
+      </div>
+      <SdrPlan channels={channels} settings={settings} onSettings={setSettings} />
+    </div>
+  );
+}
+
+/** A system's sites, to tick those to record. `away`: how far each is, where that's known. */
+export function SiteChips(props: { sites: SiteView[]; chosen: string[]; onChange: (sites: string[]) => void; away?: (s: SiteView) => string }) {
+  return (
+    <fieldset className="stack sdr-sites">
+      <legend className="small muted">Sites</legend>
+      <div className="chips">
+        {props.sites.map((s) => (
+          <label key={s.id} className={`chip${props.chosen.includes(s.id) ? " on" : ""}`}>
+            <input type="checkbox" checked={props.chosen.includes(s.id)} onChange={(e) => props.onChange(e.target.checked ? [...props.chosen, s.id] : props.chosen.filter((x) => x !== s.id))} />
+            {siteLabel(s)} <span className="muted mono">{s.controlChannelsHz.map(mhz).slice(0, 2).join(", ")}</span>
+            {props.away?.(s) && <span className="muted">{props.away(s)}</span>}
+          </label>
+        ))}
+      </div>
+    </fieldset>
+  );
+}
+
+/** The systems a frequency belongs to, when a plan is for several. */
+export type Owners = Map<number, string[]>;
+
+/** The plan for `channels`: the device and rate to choose, how many it takes, and where each is tuned. `note`: a line under the count. */
+export function SdrPlan(props: { channels: Channel[]; settings: Settings; onSettings: (s: Settings) => void; owners?: Owners; note?: React.ReactNode }) {
+  const { channels, settings, owners } = props;
+  const { stretch } = settings;
+  const set = (s: Partial<Settings>) => props.onSettings({ ...settings, ...s });
+  const device = DEVICES.find((d) => d.key === settings.device) ?? DEVICES[0];
+  const offered = ratesOf(device, stretch);
+  const rate = offered.includes(settings.rateHz) ? settings.rateHz : 0;
+  const plan = useMemo(() => planFor(channels, settings), [channels, settings.device, settings.rateHz, stretch]);
+  const others = useMemo(() => counts(channels, stretch), [channels, stretch]);
+  const used = [...new Set(plan.windows.map((w) => w.rateHz))].sort((a, b) => a - b);
+  const ofKind = (k: Channel["kind"]) => new Set(channels.filter((c) => c.kind === k).map((c) => c.hz)).size;
+  const voice = ofKind("voice");
+  const held = (["control", "voice", "licensed"] as const).filter((k) => ofKind(k) || (k === "voice" && ofKind("control"))).map((k) => channelCount(k, ofKind(k)));
+  return (
+    <div className="stack sdr-plan">
       <div className="stack">
         <div className="chips" role="radiogroup" aria-label="SDR">
           {others.map(({ device: d, count }) => (
-            <button key={d.key} role="radio" aria-checked={d.key === device.key} className={`chip${d.key === device.key ? " on" : ""}`} onClick={() => setDeviceKey(d.key)}>
+            <button key={d.key} role="radio" aria-checked={d.key === device.key} className={`chip${d.key === device.key ? " on" : ""}`} onClick={() => set({ device: d.key })}>
               {d.name}
               {channels.length > 0 && <span className="muted">× {count}</span>}
             </button>
@@ -64,7 +96,7 @@ export function SdrPlanner(props: { sys: SystemView }) {
         <div className="row">
           <label className="small">
             Sample rate{" "}
-            <select value={rate} onChange={(e) => setRateHz(Number(e.target.value))}>
+            <select value={rate} onChange={(e) => set({ rateHz: Number(e.target.value) })}>
               <option value={0}>Optimized: fewest devices, each as slow as it can be</option>
               {offered.map((r) => (
                 <option key={r} value={r}>
@@ -75,24 +107,11 @@ export function SdrPlanner(props: { sys: SystemView }) {
           </label>
           {device.stretch.length > 0 && (
             <label className="toggle small">
-              <input type="checkbox" checked={stretch} onChange={(e) => setStretch(e.target.checked)} /> Also its faster rates ({device.stretch.map(msps).join(", ")})
+              <input type="checkbox" checked={stretch} onChange={(e) => set({ stretch: e.target.checked })} /> Also its faster rates ({device.stretch.map(msps).join(", ")})
             </label>
           )}
           <span className="muted small">{device.note}</span>
         </div>
-        {choosable.length > 1 && (
-          <fieldset className="stack sdr-sites">
-            <legend className="small muted">Sites</legend>
-            <div className="chips">
-              {choosable.map((s) => (
-                <label key={s.id} className={`chip${sites.includes(s.id) ? " on" : ""}`}>
-                  <input type="checkbox" checked={sites.includes(s.id)} onChange={(e) => setSites(e.target.checked ? [...sites, s.id] : sites.filter((x) => x !== s.id))} />
-                  {siteLabel(s)} <span className="muted mono">{s.controlChannelsHz.map(mhz).slice(0, 2).join(", ")}</span>
-                </label>
-              ))}
-            </div>
-          </fieldset>
-        )}
       </div>
 
       {!channels.length ? (
@@ -110,6 +129,7 @@ export function SdrPlanner(props: { sys: SystemView }) {
               {ofKind("licensed") > 0 && " (which is its control channel isn't known yet: the plan covers every frequency licensed)"}
             </span>
           </div>
+          {props.note}
           {plan.outOfRange.length > 0 && (
             <div className="banner bad small">
               A {device.name} doesn't tune {plan.outOfRange.map((c) => mhz(c.hz)).join(", ")} MHz.
@@ -145,7 +165,12 @@ export function SdrPlanner(props: { sys: SystemView }) {
                       {mhz(w.lowHz)} – {mhz(w.highHz)}
                     </td>
                     <td className="small">
-                      <span className="mono">{w.channels.map((c) => (c.kind === "control" ? `${mhz(c.hz)}*` : mhz(c.hz))).join(", ")}</span>
+                      {bySystem(w.channels, owners).map(([name, held]) => (
+                        <div key={name}>
+                          {name && <b>{name}: </b>}
+                          <span className="mono">{held.map((c) => (c.kind === "control" ? `${mhz(c.hz)}*` : mhz(c.hz))).join(", ")}</span>
+                        </div>
+                      ))}
                     </td>
                   </tr>
                 ))}
@@ -160,6 +185,14 @@ export function SdrPlanner(props: { sys: SystemView }) {
       )}
     </div>
   );
+}
+
+/** A device's channels by the system they're of (one two systems use is under each); one unnamed group when it's one system's plan. */
+function bySystem(channels: Channel[], owners?: Owners): [string, Channel[]][] {
+  if (!owners) return [["", channels]];
+  const by = new Map<string, Channel[]>();
+  for (const c of channels) for (const name of owners.get(c.hz) ?? [""]) by.set(name, [...(by.get(name) ?? []), c]);
+  return [...by];
 }
 
 /** Each device's span (faint), the part it records well (solid) and its centre, above the channels, coloured by the device that holds them. */

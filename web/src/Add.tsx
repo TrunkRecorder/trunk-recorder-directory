@@ -60,9 +60,9 @@ const shortAddress = (a: string) => a.replace(/^https?:\/\//, "").replace(/\/+$/
 /**
  * "Add to Trunk Recorder Pro". `licensed`: no one has shared it (what comes is its licenses). `sys`: the system, where
  * the page has it (else read when its sites are asked for). `compact`: "Add", for a row of a list. `wide`: as wide as
- * what it's in.
+ * what it's in. `sites`: only these come (else all of them).
  */
-export function AddButton(props: { id: string; name: string; licensed?: boolean; sys?: SystemView; compact?: boolean; wide?: boolean }) {
+export function AddButton(props: { id: string; name: string; licensed?: boolean; sys?: SystemView; sites?: string[]; compact?: boolean; wide?: boolean }) {
   const t = useTarget();
   const [open, setOpen] = useState(false);
   const label = props.compact ? "Add" : "Add to Trunk Recorder Pro";
@@ -72,7 +72,7 @@ export function AddButton(props: { id: string; name: string; licensed?: boolean;
     <span className={`add${props.compact ? " compact" : ""}${props.wide ? " wide" : ""}`} onClick={(e) => e.stopPropagation()}>
       {t.target ? (
         <>
-          <a className="btn primary add-main" href={importLink(t.target === "web" ? WEB_APP : t.desktop, bundleUrl(props.id))} target="_blank" rel="noreferrer" title={`Add ${props.name}: opens ${where}`}>
+          <a className="btn primary add-main" href={importLink(t.target === "web" ? WEB_APP : t.desktop, bundleUrl(props.id, props.sites))} target="_blank" rel="noreferrer" title={`Add ${props.name}: opens ${where}`}>
             <Plus />
             {label}
           </a>
@@ -97,12 +97,12 @@ const Plus = () => (
   </svg>
 );
 
-function AddDialog(props: { id: string; name: string; licensed?: boolean; sys?: SystemView; onClose: () => void }) {
+function AddDialog(props: { id: string; name: string; licensed?: boolean; sys?: SystemView; sites?: string[]; onClose: () => void }) {
   const t = useTarget();
   const [desktop, setDesktop] = useState(t.desktop);
   const [sys, setSys] = useState<SystemView | null>(props.sys ?? null);
   // The sites that come: null is all of them (Trunk Recorder Pro asks which, too).
-  const [sites, setSites] = useState<string[] | null>(null);
+  const [sites, setSites] = useState<string[] | null>(props.sites ?? null);
   const [more, setMore] = useState(false);
   useEffect(() => {
     if (more && !sys) get<SystemView>(`/systems/${props.id}`).then(setSys, () => {});
