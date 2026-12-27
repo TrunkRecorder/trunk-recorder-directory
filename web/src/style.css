@@ -444,3 +444,15 @@ fieldset { border: 0; margin: 0; padding: 0; }
 
 /* (A paragraph in a stack is spaced by the stack.) */
 .stack > p { margin: 0; }
+
+/* Several systems' SDRs planned together (Plan.tsx). */
+.plan-more { gap: 6px 12px; }
+.plan-sys { display: flex; flex-direction: column; gap: 10px; }
+.plan-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.plan-head > .sys-main { min-width: 200px; }
+.plan-sys summary { cursor: pointer; color: var(--accent); font-size: 14px; }
+.plan-sys details > fieldset { margin-top: 10px; max-height: 240px; overflow-y: auto; }
+.plan-add { border: 1px dashed var(--line); border-radius: var(--radius); padding: 14px; }
+.plan-add form { display: flex; flex-wrap: wrap; gap: 8px; }
+.plan-add input { flex: 1; min-width: 200px; }
+.sdr-plan td:last-child { min-width: 240px; }

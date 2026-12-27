@@ -30,7 +30,9 @@ add a system to Trunk Recorder Pro from it.
 - **The SDRs a system takes:** a system's **SDRs needed** tab plans how many RTL-SDRs, Airspys, HackRFs or Ettus
   USRPs it takes to record the sites you choose, and where to tune each: optimized from the sample rates each class
   runs at (the fewest devices, then each at the lowest rate that holds its channels), or at one rate. It draws a band
-  plan of each device over the channels it holds, by Trunk Recorder Pro's rules (`src/sdrplan.ts`).
+  plan of each device over the channels it holds, by Trunk Recorder Pro's rules (`src/sdrplan.ts`). **Add another
+  system** there plans several together (`/directory/plan`, `web/src/Plan.tsx`), since systems near each other in
+  frequency share SDRs. The whole plan is in its address, so a link opens it.
 - **Partial views add up:**
   - a share is matched site first, so recorders hearing different sites of a statewide system build one system;
   - two records found to be one system (by their identity, or by one announcing the other's site) are merged, and
