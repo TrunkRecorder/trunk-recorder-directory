@@ -6,7 +6,7 @@ add a system to Trunk Recorder Pro from it.
 
 - **Structure comes from the air:**
   - control channels, sites and the neighbours they announce;
-  - voice channels granted;
+  - voice channels granted (shown once granted 3 times);
   - talkgroups heard, and where;
   - FCC call signs sent on the air.
 

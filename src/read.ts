@@ -160,7 +160,7 @@ function systemView(recs: Records): SystemView | null {
       lat: x.lat as number | null,
       lon: x.lon as number | null,
       controlChannelsHz: channels(freqs, x.id as string, "control"),
-      voiceChannelsHz: channels(freqs, x.id as string, "voice"),
+      voiceChannelsHz: channels(freqs.filter(believed(freqs)), x.id as string, "voice"),
       licensedHz: [],
       neighbours: [...recs.get("neighbour")!.values()].filter((n) => n.site_id === x.id).map((n) => n.neighbour_id as string),
       firstHeard: x.first_heard as number | null,
@@ -192,6 +192,30 @@ function systemView(recs: Records): SystemView | null {
     talkgroupCount: [...recs.get("talkgroup")!.values()].filter((t) => t.status === "active" || t.status === "heard").length,
   };
 }
+
+/**
+ * A voice channel granted fewer times than this isn't shown yet: a control
+ * message corrupted in a way its checksum misses grants one that isn't there
+ * (436 MHz on a 700 MHz site), once or twice among thousands. It's kept and
+ * counted, and shown once it's granted this often. One no grant is counted for
+ * (it's in a config), or whose channel number is known, is shown.
+ */
+export const BELIEVED_GRANTS = 3;
+
+/** Whether a frequency's row is to be shown ([`BELIEVED_GRANTS`]), its grants those of all its rows at the site (a merge may have brought another). */
+function believed(freqs: Row[]): (f: Row) => boolean {
+  const key = (f: Row) => `${f.site_id} ${f.freq_hz}`;
+  const grants = new Map<string, number>();
+  for (const f of freqs) if (f.use === "voice") grants.set(key(f), (grants.get(key(f)) ?? 0) + ((f.grants as number) ?? 0));
+  return (f) => {
+    const n = grants.get(key(f)) ?? 0;
+    return f.use !== "voice" || !!f.channel || n === 0 || n >= BELIEVED_GRANTS;
+  };
+}
+
+/** The same, of a `site_freqs` row `f` in SQL. */
+const BELIEVED_SQL = `(f.use != 'voice' OR f.channel != '' OR
+  (SELECT SUM(g.grants) FROM site_freqs g WHERE g.site_id = f.site_id AND g.freq_hz = f.freq_hz AND g.use = 'voice') NOT BETWEEN 1 AND ${BELIEVED_GRANTS - 1})`;
 
 /** A site's channels of one use, each once (a site merged into it may have brought the same one), lowest first. */
 const channels = (freqs: Row[], siteId: string, use: string) => [...new Set(freqs.filter((f) => f.site_id === siteId && f.use === use).map((f) => f.freq_hz as number))].sort((a, b) => a - b);
@@ -356,7 +380,7 @@ export async function search(db: Db, q: string, opts: { system?: string; limit?:
     const hi = exact ? lo + 6250 : Math.round(Number(`${mhz[1]}.${mhz[2]}9999`) * 1e6);
     for (const r of await db.all<Row>(
       `SELECT f.freq_hz, f.use, s.system_id, s.id AS site_id FROM site_freqs f JOIN sites s ON s.id = f.site_id
-        JOIN systems y ON y.id = s.system_id WHERE f.freq_hz BETWEEN ? AND ? AND y.status = 'active' LIMIT ?`,
+        JOIN systems y ON y.id = s.system_id WHERE f.freq_hz BETWEEN ? AND ? AND y.status = 'active' AND ${BELIEVED_SQL} LIMIT ?`,
       [lo, hi, limit],
     )) hits.push({ kind: "frequency", systemId: r.system_id as string, systemName: await nameOf(r.system_id as string), id: r.site_id as string, label: `${(Number(r.freq_hz) / 1e6).toFixed(5)} MHz (${r.use})` });
     return hits;
