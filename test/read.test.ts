@@ -89,3 +89,39 @@ test("the talkgroup CSV quotes what needs it", () => {
   const csv = talkgroupsCsv([{ number: 10, alpha: 'A, "b"', description: "line\nbreak", mode: "", tag: "", category: "", priority: "", status: "active" } as never]);
   assert.equal(csv, 'Decimal,Hex,Alpha Tag,Mode,Description,Tag,Category,Priority\n10,a,"A, ""b""",D,"line\nbreak",,,\n');
 });
+
+test("a voice channel granted once or twice isn't shown, imported or found until it's granted again", async () => {
+  const d = directory();
+  const site = (voice: [number, number][]) => {
+    const s = p25Site(1, 2, 772_756_250);
+    s.heard!.voice = voice.map(([freqHz, grants]) => ({ freqHz, grants }));
+    return s;
+  };
+  // (436.25625: a corrupted grant on a 700 MHz site, as Ocean County had.)
+  const id = (await d.share(obs(recorder(), [site([[769_331_250, 6024], [436_256_250, 1]])]))).json.system;
+  const seen = async () => {
+    const view = (await d.get(`/systems/${id}`)).json.sites[0].voiceChannelsHz;
+    const config = (await d.get(`/systems/${id}/config`)).json.system.sites[0].voiceChannelsHz;
+    const found = (await d.get("/search?q=436.25625")).json.hits.length;
+    assert.deepEqual(config, view, "what's imported is what's shown");
+    return [view, found];
+  };
+  assert.deepEqual(await seen(), [[769_331_250], 0]);
+  assert.equal((await d.get("/search?q=769.33125")).json.hits.length, 1);
+  // Twice: not yet. Counted all along, whoever hears it: shown at the third.
+  await d.share(obs(recorder(), [site([[436_256_250, 1]])]));
+  assert.deepEqual(await seen(), [[769_331_250], 0]);
+  await d.share(obs(recorder(), [site([[436_256_250, 1]])]));
+  assert.deepEqual(await seen(), [[436_256_250, 769_331_250], 1]);
+});
+
+test("a voice channel in a config, or whose number is known, is shown however seldom it's granted", async () => {
+  const d = directory();
+  const p25 = p25Site(1, 1, 851e6, { voiceChannelsHz: [853e6] });
+  p25.heard!.voice = [];
+  const a = (await d.share(obs(recorder(), [p25]))).json.system;
+  assert.deepEqual((await d.get(`/systems/${a}`)).json.sites[0].voiceChannelsHz, [853e6]);
+  const dmr = { controlChannelsHz: [451_875_000], expect: { site: 2 }, heard: { identity: { site: 2, colorCode: 1 }, controlChannelHz: 451_875_000, voice: [{ freqHz: 452_462_500, grants: 1 }], channels: [{ number: 7, freqHz: 452_462_500 }], good: 100, bad: 0 } };
+  const b = (await d.share(obs(recorder(), [dmr as any], { system: { type: "dmr", name: "", sites: [dmr as any] } }))).json.system;
+  assert.deepEqual((await d.get(`/systems/${b}`)).json.sites[0].voiceChannelsHz, [452_462_500]);
+});

@@ -477,6 +477,9 @@ evidence to fields, and each field shows its best-supported value.
   - **Which fields:** control channels, voice channels granted, identity, talkgroups
     heard, encryption seen, neighbours, call signs heard.
   - **How shares combine:** the union, with counts and first/last heard.
+  - **A voice channel granted once or twice** is kept and counted, but not shown, planned
+    for or imported until it's been granted 3 times: a corrupted control message can pass
+    its checksum and grant a frequency that isn't there.
   - **Conflicts:** there aren't any. Something that stops being heard ages out and
     becomes a retirement proposal.
 - **Settings:**
