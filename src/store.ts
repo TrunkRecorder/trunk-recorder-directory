@@ -35,17 +35,21 @@ export const KINDS: Record<string, Kind> = {
   license: { table: "fcc_licenses", key: "id", prefix: "lic", fields: ["system_id", "freq_hz", "call_sign", "name", "source"], stats: [], of: "system_id" },
   claim: { table: "claims", key: "id", prefix: "cl", fields: ["key", "record_kind", "record_id"], stats: ["observations", "first_seen", "last_seen"], of: "record_id" },
   redirect: { table: "redirects", key: "id", prefix: null, fields: ["new_id"], stats: [], of: "new_id" },
-  candidate: { table: "candidates", key: "id", prefix: "cand", fields: ["record_id", "field", "value"], stats: [], of: "record_id" },
-  supporter: { table: "supporters", key: "id", prefix: "sup", fields: ["candidate_id", "actor", "at", "weight", "void", "source"], stats: [], of: "candidate_id" },
+  names: { table: "names", key: "record_id", prefix: null, fields: ["data"], stats: ["v"], of: "record_id" },
   lock: { table: "locks", key: "id", prefix: "lock", fields: ["record_id", "field", "value", "by", "at", "reason"], stats: [], of: "record_id" },
 };
 
 export type KindName = keyof typeof KINDS;
 
-/** In `revisions`, the kind of a row that has the candidates and supporters made for a record, together (`ChangeSet.kept`). */
-export const NAMES = "names";
+/** Someone else changed the same names between this change set's reading them and writing: nothing was written. */
+export class Raced extends Error {
+  constructor() {
+    super("the same names were changed at the same moment: try again");
+  }
+}
+
 /** How many records are written at once, about, where it can be in parts. (In production a share of 16,000 revisions went through, and ones several times that were stopped.) */
-const PART = 12_000;
+const PART = 2_500;
 
 /** An ID's kind, by its prefix. */
 export const PREFIX_KIND: Record<string, KindName> = Object.fromEntries(
@@ -87,6 +91,8 @@ export class ChangeSet {
   private fresh = new Set<string>();
   /** kind:id of records made, changed or removed since it was last written. */
   private dirty = new Set<string>();
+  /** The revision of each record's names since it was last written. */
+  private renamed = new Map<string, Revision>();
   /** The change sets this was written as so far (`part`), and the fields they changed (kind.field). */
   private parts: string[] = [];
   private wrote = new Set<string>();
@@ -245,7 +251,16 @@ export class ChangeSet {
     // (Both systems' versions, when it moves from one to another.)
     await this.touch(kind, r);
     // (One made just now is kept as it ends up: no revision for each step.)
-    if (!this.fresh.has(this.k(kind, id))) this.revisions.push({ kind, id, field, before: r[field] ?? null, after: value ?? null });
+    if (!this.fresh.has(this.k(kind, id))) {
+      // (A record's names are one value, changed a field at a time: one revision.)
+      const had = kind === "names" ? this.renamed.get(id) : undefined;
+      if (had) had.after = value ?? null;
+      else {
+        const rev = { kind, id, field, before: r[field] ?? null, after: value ?? null };
+        this.revisions.push(rev);
+        if (kind === "names") this.renamed.set(id, rev);
+      }
+    }
     this.dirty.add(this.k(kind, id));
     r[field] = value;
     this.put(kind, id, r);
@@ -259,6 +274,7 @@ export class ChangeSet {
     await this.touch(kind, r);
     this.revisions.push({ kind, id, field: "*", before: r, after: null });
     this.fresh.delete(this.k(kind, id));
+    if (kind === "names") this.renamed.delete(id);
     this.dirty.add(this.k(kind, id));
     this.rows.set(this.k(kind, id), null);
   }
@@ -323,35 +339,23 @@ export class ChangeSet {
     }
     this.dirty.clear();
     this.fresh.clear();
+    this.renamed.clear();
     this.revisions = [];
     this.stats = [];
     this.systems.clear();
     this.id = newId("cs");
   }
 
-  /**
-   * The revisions as they're kept. A name's candidate and who backs it, made now, go with the others made for the same
-   * record as one (`names`, `+`: what was made), not a row each: a share of a big system makes tens of thousands.
-   */
+  /** The revisions as they're kept: a new record's has the names it was made with (`names`), for one row and not two. */
   private kept(): unknown[][] {
-    const out: unknown[][] = [];
-    const made = new Map<string, { kind: string; row: Row }[]>();
-    for (const r of this.revisions) {
-      const row = r.after as Row | null;
-      const of = r.field !== "*" || r.before !== null || !row ? null : r.kind === "candidate" ? row.record_id : r.kind === "supporter" ? this.rows.get(this.k("candidate", row.candidate_id as string))?.record_id : null;
-      if (!of) {
-        out.push([this.id, r.kind, r.id, r.field, r.before === null ? null : JSON.stringify(r.before), r.after === null ? null : JSON.stringify(r.after)]);
-        continue;
-      }
-      const have = made.get(of as string);
-      if (have) have.push({ kind: r.kind, row: row! });
-      else {
-        const some = [{ kind: r.kind, row: row! }];
-        made.set(of as string, some);
-        out.push([this.id, NAMES, of, "+", null, some]);
-      }
-    }
-    return out.map((r) => (r[1] === NAMES ? [...r.slice(0, 5), JSON.stringify(r[5])] : r));
+    const made = new Set(this.revisions.filter((r) => r.field === "*" && r.before === null && r.kind !== "names").map((r) => r.id));
+    const withIts = (r: Revision) => r.kind === "names" && r.field === "*" && r.before === null && made.has(r.id);
+    const names = new Map(this.revisions.filter(withIts).map((r) => [r.id, (r.after as Row).data]));
+    return this.revisions.filter((r) => !withIts(r)).map((r) => {
+      const its = r.field === "*" && r.before === null && r.kind !== "names" ? names.get(r.id) : undefined;
+      const after = its === undefined ? r.after : { ...(r.after as Row), names: its };
+      return [this.id, r.kind, r.id, r.field, r.before === null ? null : JSON.stringify(r.before), after === null ? null : JSON.stringify(after)];
+    });
   }
 
   /** Write it all, in one batch. The new version of each system it changed. */
@@ -379,12 +383,17 @@ export class ChangeSet {
     // New rows, as multi-row INSERTs by table and column set; changed ones, as multi-row UPDATEs by the columns changed.
     const updates = new Map<string, { table: string; key: string; cols: string[]; rows: unknown[][] }>();
     const inserts = new Map<string, { table: string; cols: string[]; rows: unknown[][] }>();
+    const named: unknown[][] = [];
     for (const key of this.dirty) {
       const now = this.rows.get(key) ?? null;
       const [kind, ...rest] = key.split(":");
       const id = rest.join(":");
       const t = KINDS[kind];
       const was = this.stored.get(key) ?? null;
+      if (kind === "names" && was) {
+        named.push([id, was.v]);
+        if (now) now.v = (was.v as number) + 1;
+      }
       if (!now && was) stmts.push({ sql: `DELETE FROM ${t.table} WHERE ${t.key} = ?`, params: [id] });
       else if (now && !was) {
         const cols = Object.keys(now).sort();
@@ -400,6 +409,10 @@ export class ChangeSet {
         e.rows.push([id, ...cols.map((c) => now[c] ?? null)]);
         updates.set(g, e);
       }
+    }
+    // Names as they were read, or none of it (json() of what isn't JSON is an error, which undoes the batch).
+    for (let i = 0; i < named.length; i += 5000) {
+      stmts.unshift({ sql: "SELECT CASE WHEN EXISTS (SELECT 1 FROM json_each(?) j LEFT JOIN names n ON n.record_id = j.value ->> 0 WHERE n.v IS NOT j.value ->> 1) THEN json('raced') END AS ok", params: [JSON.stringify(named.slice(i, i + 5000))] });
     }
     for (const e of updates.values()) stmts.push(...updateRows(e.table, e.key, e.cols, e.rows));
     for (const e of inserts.values()) stmts.push(...insertRows(e.table, e.cols, e.rows));
@@ -417,7 +430,11 @@ export class ChangeSet {
       stmts.push({ sql: "INSERT INTO system_revs (system_id, rev, changeset_id) SELECT id, rev + 1, ? FROM systems WHERE id = ?", params: [this.id, s] });
       stmts.push({ sql: "UPDATE systems SET rev = rev + 1, updated_at = ? WHERE id = ?", params: [this.at, s] });
     }
-    await this.db.batch(stmts);
+    try {
+      await this.db.batch(stmts);
+    } catch (e) {
+      throw e instanceof Error && /malformed JSON|UNIQUE constraint failed: names\./.test(e.message) ? new Raced() : e;
+    }
     return changed;
   }
 }

@@ -3,6 +3,7 @@
 // (What's near a place: explore.ts. A system known only by its license, in
 // these same terms: licensed.ts.)
 
+import { namesOf } from "./names.ts";
 import { type Db, type Row, IN_LIST, first, list } from "./db.ts";
 import { resolve } from "./share.ts";
 
@@ -252,11 +253,8 @@ export async function getTalkgroups(db: Db, id: string, opts: { rev?: number; si
      SELECT mine.tg, ts.site_id FROM mine CROSS JOIN talkgroup_sites ts ON ts.talkgroup_id = mine.id`,
     [list(ids)],
   )) where.set(r.tg, [...new Set([...(where.get(r.tg) ?? []), r.site_id])]);
-  for (const r of await db.all<{ record_id: string; field: string; value: string; n: number }>(
-    `SELECT c.record_id, c.field, c.value, COUNT(s.id) AS n FROM candidates c LEFT JOIN supporters s ON s.candidate_id = c.id AND s.void = 0
-      WHERE c.record_id ${IN_LIST} GROUP BY c.id`,
-    [list(ids)],
-  )) alts.set(r.record_id, [...(alts.get(r.record_id) ?? []), { field: r.field, value: r.value, supporters: r.n }]);
+  for (const r of await db.all<{ record_id: string; data: string }>(`SELECT record_id, data FROM names WHERE record_id ${IN_LIST}`, [list(ids)]))
+    alts.set(r.record_id, Object.entries(namesOf(r.data)).flatMap(([field, values]) => values.map((x) => ({ field, value: x.v, supporters: x.by.filter((b) => !b[3]).length }))));
   let out: TalkgroupView[] = tgs.map((t) => {
     const others = (alts.get(t.id as string) ?? []).filter((a) => a.value !== t[a.field]);
     return {
@@ -464,12 +462,19 @@ export async function history(db: Db, id: string, opts: { before?: number; limit
   return out;
 }
 
+/** A new record, without who named it what (`ChangeSet.kept`). */
+const shown = (after: unknown) => {
+  if (!after || typeof after !== "object") return after;
+  const { names: _, ...rest } = after as Row;
+  return rest;
+};
+
 /** A change set's field changes (records people read: not the bookkeeping). */
 export async function changeset(db: Db, id: string): Promise<{ info: Row; revisions: Row[] } | null> {
   const info = await first<Row>(db, "SELECT id, at, actor_kind, kind, observation_id IS NOT NULL AS shared, reverts_id, note FROM changesets WHERE id = ?", [id]);
   if (!info) return null;
   const revisions = await db.all<Row>("SELECT record_kind, record_id, field, before, after FROM revisions WHERE changeset_id = ? AND record_kind NOT IN ('claim', 'supporter', 'names') ORDER BY seq", [id]);
-  return { info, revisions: revisions.map((r) => ({ ...r, before: r.before === null ? null : JSON.parse(r.before as string), after: r.after === null ? null : JSON.parse(r.after as string) })) };
+  return { info, revisions: revisions.map((r) => ({ ...r, before: r.before === null ? null : JSON.parse(r.before as string), after: r.after === null ? null : shown(JSON.parse(r.after as string)) })) };
 }
 
 /** What changed between two versions: sites, talkgroups and licenses added, removed or changed. */

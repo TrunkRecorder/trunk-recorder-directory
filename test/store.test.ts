@@ -74,15 +74,16 @@ test("moving a record from one system to another versions both", async () => {
   assert.deepEqual([...revs.keys()].sort(), [x.id, y.id].sort());
 });
 
-test("records of records find their system: a site's frequency, a talkgroup's candidate's supporter", async () => {
+test("records of records find their system: a site's frequency, a talkgroup's names", async () => {
   const db = sqlite();
   const cs = new ChangeSet(db, actor);
   const s = await system(cs);
   const site = await cs.create("site", { system_id: s.id, status: "heard" });
   const t = await cs.create("talkgroup", { system_id: s.id, number: 1, status: "active" });
-  const c = await cs.create("candidate", { record_id: t.id, field: "alpha", value: "x" });
+  cs.systems.clear();
+  await cs.create("names", { record_id: t.id, v: 0, data: "{}" });
+  assert.deepEqual([...cs.systems], [s.id]);
   assert.equal(await cs.systemOf(site.id as string), s.id);
-  assert.equal(await cs.systemOf(c.id as string), s.id);
   const f = await cs.create("freq", { site_id: site.id, freq_hz: 1, use: "control" });
   assert.equal(await cs.systemOf(f.id as string), s.id);
   assert.equal(await cs.systemOf("r_0000000001"), null);
@@ -198,8 +199,8 @@ test("changed rows are written together, each with its own values and types", as
 test("what's read and written many at a time goes by an index, never the whole table", () => {
   const { raw } = sqlite();
   const plan = (db: typeof raw, sql: string, ...p: unknown[]) => (db.prepare(`EXPLAIN QUERY PLAN ${sql}`).all(...p) as { detail: string }[]).map((r) => r.detail).join("; ");
-  for (const [t, c] of [["claims", "key"], ["claims", "record_id"], ["sites", "id"], ["sites", "system_id"], ["site_freqs", "site_id"], ["site_neighbours", "site_id"], ["talkgroups", "system_id"], ["candidates", "record_id"], ["supporters", "candidate_id"], ["locks", "record_id"], ["redirects", "id"]])
-    assert.match(plan(raw, `SELECT * FROM ${t} WHERE ${c} ${IN_LIST}`, "[]"), new RegExp(`SEARCH ${t} USING INDEX`), `${t}.${c}`);
+  for (const [t, c] of [["claims", "key"], ["claims", "record_id"], ["sites", "id"], ["sites", "system_id"], ["site_freqs", "site_id"], ["site_neighbours", "site_id"], ["talkgroups", "system_id"], ["candidates", "id"], ["supporters", "candidate_id"], ["locks", "record_id"], ["redirects", "id"], ["names", "record_id"]])
+    assert.match(plan(raw, `SELECT * FROM ${t} WHERE ${c} ${IN_LIST}`, "[]"), new RegExp(`SEARCH ${t} USING (INDEX|PRIMARY KEY)`), `${t}.${c}`);
   assert.match(plan(raw, updateRows("site_freqs", "id", ["grants"], [["x", 1]])[0].sql, "[]"), /SCAN j.*SEARCH site_freqs USING (COVERING )?INDEX/);
   assert.match(plan(fccSqlite().raw, `SELECT * FROM json_each(?) f CROSS JOIN transmitter WHERE freq_center_hz BETWEEN f.value - ? AND f.value + ? AND ${BASE}`, "[]", 1, 1), /SCAN f.*SEARCH transmitter USING INDEX idx_tx_center/);
 });

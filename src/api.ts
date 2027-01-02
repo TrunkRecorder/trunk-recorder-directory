@@ -19,7 +19,7 @@ import { placeJoining } from "./twins.ts";
 import type { Places } from "./places.ts";
 import { revertActor, revertChangeset, revertSystemTo } from "./revert.ts";
 import { applyShare, matchShare, ownCallSigns, reindex, resolve, resolveAll, type ShareFrom } from "./share.ts";
-import { ChangeSet, type KindName, PREFIX_KIND } from "./store.ts";
+import { ChangeSet, type KindName, PREFIX_KIND, Raced } from "./store.ts";
 
 export const BASE = "/directory/api/v1";
 
@@ -395,6 +395,17 @@ async function share(env: Env, req: Request): Promise<Response> {
   }
 }
 
+/** Again, if another share changed the same names meanwhile. */
+async function unraced<T>(run: () => Promise<T>): Promise<T> {
+  for (let tries = 1; ; tries++) {
+    try {
+      return await run();
+    } catch (e) {
+      if (!(e instanceof Raced) || tries === 3) throw e;
+    }
+  }
+}
+
 /** A share, into the directory. */
 async function apply(env: Env, obs: Observation, as: { id: string; key: string; now: number; what: string; failures: number }): Promise<Response> {
   const { id, key, now } = as;
@@ -414,7 +425,7 @@ async function apply(env: Env, obs: Observation, as: { id: string; key: string; 
       merged.push(gone);
     }
   }
-  const res = await applyShare(db, obs, id, now, from);
+  const res = await unraced(() => applyShare(db, obs, id, now, from));
   let systemId = res.systemId;
   for (const w of res.mergeWith) {
     if (w.decisive) {

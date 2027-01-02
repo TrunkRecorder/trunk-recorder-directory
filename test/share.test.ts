@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { ObservedSite } from "../src/observation.ts";
-import { ARLINGTON, DC, DENVER, directory, obs, p25Site, recorder } from "./helpers.ts";
+import { backers, ARLINGTON, DC, DENVER, directory, obs, p25Site, recorder } from "./helpers.ts";
 
 const smartnet = (sysId: number, cc: number) => ({ controlChannelsHz: [cc], expect: { sysId }, heard: { identity: { sysId }, controlChannelHz: cc } });
 
@@ -83,7 +83,7 @@ test("names from RadioReference and files count as typed ones, each supporter ke
   const tgs = (await d.get(`/systems/${a.json.system}/talkgroups`)).json.talkgroups;
   assert.deepEqual(tgs.map((t: any) => [t.number, t.alpha]), [[5, "SWAT"], [6, "Fire"], [7, "EMS"]]);
   assert.equal((await d.get(`/systems/${a.json.system}`)).json.sites[0].name, "Simulcast");
-  const sources = (v: string) => d.db.raw.prepare("SELECT s.source FROM supporters s JOIN candidates c ON c.id = s.candidate_id WHERE c.value = ?").all(v).map((r: any) => r.source);
+  const sources = (v: string) => backers(d.db).filter((b) => b.value === v).map((b) => b.source);
   assert.deepEqual([sources("SWAT"), sources("Fire"), sources("EMS"), sources("Simulcast"), sources("DC Fire and EMS")], [["radioReference"], ["file"], ["user"], ["radioReference"], ["user"]]);
 });
 
@@ -97,7 +97,7 @@ test("rows and names from the directory back nothing, even from a recorder that 
   const sys = (await d.get(`/systems/${a.json.system}`)).json;
   assert.deepEqual([sys.name ?? "", sys.sites[0].name ?? ""], ["", ""]);
   assert.deepEqual((await d.get(`/systems/${a.json.system}/talkgroups`)).json.talkgroups, []);
-  assert.equal((d.db.raw.prepare("SELECT COUNT(*) AS n FROM supporters").get() as { n: number }).n, 0);
+  assert.equal(backers(d.db).length, 0);
 });
 
 test("a site's facts fill in, never erase: identity, modulation, band plan; frequencies on the raster", async () => {
@@ -221,7 +221,7 @@ test("a channel table imported from here backs nothing; what the air says does, 
   const d = directory();
   const a = await d.share(dmr(recorder(), dmrSite(2, 451_875_000, 3, [[7, 452_462_500]])));
   const linked = { directory: { id: a.json.system, rev: a.json.rev } };
-  const backing = () => (d.db.raw.prepare("SELECT COUNT(*) AS n FROM supporters s JOIN candidates c ON c.id = s.candidate_id WHERE c.field = 'channel' AND s.void = 0").get() as { n: number }).n;
+  const backing = () => backers(d.db).filter((b) => b.field === "channel" && !b.gone).length;
   await d.share(dmr(recorder(), dmrSite(2, 451_875_000, null, [], { "7": 452_462_500 }), linked));
   assert.equal(backing(), 1);
   const r = recorder();

@@ -3,7 +3,7 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { directory, obs, p25Site, recorder, type TestObservation } from "./helpers.ts";
+import { backers, directory, obs, p25Site, recorder, type TestObservation } from "./helpers.ts";
 
 const N = 2500;
 const talkgroups = Array.from({ length: N }, (_, i) => ({ number: i + 1, alpha: `TG ${i + 1}`, description: `Talkgroup ${i + 1}`, mode: "D", tag: "Law Dispatch", category: "County", priority: "1" }));
@@ -15,7 +15,7 @@ function failing(d: D, bad: (n: number) => boolean) {
   const batch = d.db.batch.bind(d.db);
   let n = 0;
   d.db.batch = async (stmts) => {
-    if (stmts.some((s) => s.sql.startsWith("INSERT INTO candidates")) && bad(++n)) throw new Error("D1_ERROR: stopped");
+    if (stmts.some((s) => s.sql.startsWith("INSERT INTO names")) && bad(++n)) throw new Error("D1_ERROR: stopped");
     await batch(stmts);
   };
   return () => void (d.db.batch = batch);
@@ -40,10 +40,10 @@ test("a big share is written in parts, and is all there, in few revisions", asyn
   assert.equal(a.json.rev, count(d, "SELECT rev AS n FROM systems"));
   const tgs = (await d.get(`/systems/${a.json.system}/talkgroups`)).json.talkgroups;
   assert.deepEqual([tgs.length, tgs[2499].alpha, tgs[2499].category], [N, "TG 2500", "County"]);
-  assert.equal(count(d, "SELECT COUNT(*) AS n FROM candidates"), N * 6 + 1);
-  // A talkgroup, and its names: two each. (It was nineteen.)
+  assert.equal(backers(d.db).length, N * 6 + 1);
+  // A talkgroup with its names: one each. (It was nineteen.)
   const revs = count(d, "SELECT COUNT(*) AS n FROM revisions");
-  assert.ok(revs < N * 2 + 50, `${revs} revisions`);
+  assert.ok(revs < N + 50, `${revs} revisions`);
   assert.equal(count(d, "SELECT COUNT(*) AS n FROM search_fts WHERE kind = 'talkgroup'"), N);
   // Shared again, nothing of it is written again.
   const b = await d.share({ ...big(), recorder: "r_0000000000", talkgroups: [] });
@@ -64,17 +64,16 @@ test("the version before a big share, and what it changed, can still be seen", a
 test("stopped partway, what was written stays, and the next share goes on from it", async () => {
   const d = directory();
   const o = big();
-  const mend = failing(d, (n) => n === 3);
+  const mend = failing(d, (n) => n === 2);
   await quiet(() => assert.rejects(d.share(o), /stopped/));
   mend();
   const had = count(d, "SELECT COUNT(*) AS n FROM talkgroups");
-  assert.ok(had > 500 && had < N, `${had} kept`);
+  assert.ok(had >= 1000 && had < N, `${had} kept`);
   assert.deepEqual(d.db.raw.prepare("SELECT status, note FROM observations").all(), [{ status: "failed", note: "D1_ERROR: stopped" }]);
-  const sets = count(d, "SELECT COUNT(*) AS n FROM candidates");
   const b = await d.share(o);
   assert.equal(b.status, 201);
   assert.equal(count(d, "SELECT COUNT(*) AS n FROM talkgroups"), N);
-  assert.equal(count(d, "SELECT COUNT(*) AS n FROM candidates"), N * 6 + 1, `none twice (${sets} before)`);
+  assert.equal(backers(d.db).length, N * 6 + 1, "none twice");
   assert.equal(count(d, "SELECT COUNT(*) AS n FROM search_fts WHERE kind = 'talkgroup'"), N);
   assert.equal(count(d, "SELECT COUNT(*) AS n FROM share_failures"), 0);
 });
@@ -105,11 +104,11 @@ test("any one part of a share, reverted, takes all of it back, and that can be r
   const r = await d.post(`/changesets/${part}/revert`);
   assert.equal(r.status, 200, JSON.stringify(r.json).slice(0, 300));
   assert.deepEqual(r.json.conflicts, []);
-  for (const t of ["talkgroups", "candidates", "supporters", "systems", "sites"]) assert.equal(count(d, `SELECT COUNT(*) AS n FROM ${t}`), 0, t);
+  for (const t of ["talkgroups", "names", "systems", "sites"]) assert.equal(count(d, `SELECT COUNT(*) AS n FROM ${t}`), 0, t);
   assert.equal(count(d, "SELECT COUNT(*) AS n FROM observations WHERE status = 'reverted'"), 1);
   const again = await d.post(`/changesets/${r.json.changesetId}/revert`);
   assert.equal(again.status, 200);
   assert.equal(count(d, "SELECT COUNT(*) AS n FROM talkgroups"), N);
-  assert.equal(count(d, "SELECT COUNT(*) AS n FROM supporters"), N * 6 + 1);
+  assert.equal(backers(d.db).length, N * 6 + 1);
   assert.equal((await d.get(`/systems/${a.json.system}`)).status, 200);
 });

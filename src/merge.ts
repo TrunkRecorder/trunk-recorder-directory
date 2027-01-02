@@ -5,7 +5,7 @@
 // a site both had is one; every moved-away ID redirects.
 
 import type { Db, Row } from "./db.ts";
-import { NameIndex } from "./names.ts";
+import { NameIndex, namesOf, pool, putNames } from "./names.ts";
 import { reindex, resolve } from "./share.ts";
 import { sameSite } from "./sites.ts";
 import { ChangeSet, type ChangeSetInfo } from "./store.ts";
@@ -54,8 +54,9 @@ export async function mergeSystems(db: Db, keepId: string, goneId: string, info:
   const goneTgs = await cs.by("talkgroup", "system_id", [goneId]);
   const pooled: string[] = [];
   // What it goes over one by one below, read at once.
-  const both = goneTgs.filter((t) => keepTgs.has(t.number as number)).map((t) => t.id);
-  await cs.by("candidate", "record_id", both);
+  const numberOf = new Map(goneTgs.map((t) => [t.id as string, t.number as number]));
+  const both = goneTgs.filter((t) => keepTgs.has(t.number as number)).map((t) => t.id as string);
+  await cs.load("names", [keepId, goneId, ...both, ...both.map((id) => keepTgs.get(numberOf.get(id)!)!.id as string)]);
   await cs.by("lock", "record_id", both);
   for (const t of goneTgs) {
     const id = t.id as string;
@@ -65,7 +66,7 @@ export async function mergeSystems(db: Db, keepId: string, goneId: string, info:
       continue;
     }
     const twinId = twin.id as string;
-    for (const c of await cs.by("candidate", "record_id", [id])) await cs.set("candidate", c.id as string, "record_id", twinId);
+    await moveNames(cs, id, twinId);
     for (const l of await cs.by("lock", "record_id", [id])) await cs.set("lock", l.id as string, "record_id", twinId);
     // The twin's own values, if it had none.
     for (const f of TG_FIELDS) if (!twin[f] && t[f]) await cs.set("talkgroup", twinId, f, t[f]);
@@ -78,7 +79,7 @@ export async function mergeSystems(db: Db, keepId: string, goneId: string, info:
 
   for (const l of await cs.by("license", "system_id", [goneId])) await cs.set("license", l.id as string, "system_id", keepId);
   for (const c of await cs.by("claim", "record_id", [goneId])) await cs.set("claim", c.id as string, "record_id", keepId);
-  for (const c of await cs.by("candidate", "record_id", [goneId])) await cs.set("candidate", c.id as string, "record_id", keepId);
+  await moveNames(cs, goneId, keepId);
 
   // Names chosen again where candidates were pooled.
   const names = await NameIndex.load(cs, [keepId, ...pooled]);
@@ -93,6 +94,14 @@ export async function mergeSystems(db: Db, keepId: string, goneId: string, info:
   await reindex(db, keepId);
   await reindex(db, goneId);
   return { kept: keepId, gone: goneId, changesetId: cs.id, rev: revs.get(keepId) ?? 0 };
+}
+
+/** What people called record `from` is what they call record `to` now, with what they did already. */
+async function moveNames(cs: ChangeSet, from: string, to: string): Promise<void> {
+  const more = await cs.get("names", from);
+  if (!more) return;
+  await putNames(cs, to, pool(namesOf((await cs.get("names", to))?.data), namesOf(more.data)));
+  await cs.remove("names", from);
 }
 
 type SiteRow = Row & { rfss: number | null; site: number | null; controlHz: number[] };

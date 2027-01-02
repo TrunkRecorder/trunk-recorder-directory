@@ -4,9 +4,9 @@
 // so names don't flip between two camps; a steward's lock beats everything.
 // docs/design.md, "Choosing between names".
 //
-// A NameIndex holds a system's candidates, supporters and locks in memory for
-// a change set (one read each), so a share of thousands of talkgroups doesn't
-// make thousands of queries.
+// All of a record's are one row (`names`): field → its values, each with who backs
+// it. A NameIndex holds them, and the locks, in memory for a change set (one read
+// each), so a share of thousands of talkgroups doesn't make thousands of queries.
 
 import type { Row } from "./db.ts";
 import type { Source } from "./observation.ts";
@@ -21,11 +21,49 @@ export const HALF_LIFE_MS = 365 * 24 * 3600 * 1000;
 
 export const TEXT_FIELDS = new Set(["alpha", "description", "name"]);
 
+/** Who backs a value: who, when they first said so, their weight, whether they've since said otherwise, and where they had it from. */
+export type Backer = [actor: string, at: number, weight: number, void_: 0 | 1, source: string];
+export interface Value {
+  v: string;
+  by: Backer[];
+}
+export type Names = Record<string, Value[]>;
+
+/** Put `b` among a value's backers: each is there once, the one that counts kept. */
+function back(x: Value, b: Backer): void {
+  const i = x.by.findIndex((o) => o[0] === b[0]);
+  if (i < 0) x.by.push(b);
+  else if (x.by[i][3] && !b[3]) x.by[i] = b;
+}
+
+/** `names` and `more` as one (what a merge does): every value, with everyone who backs it. */
+export function pool(names: Names, more: Names): Names {
+  const out: Names = {};
+  for (const from of [names, more])
+    for (const [f, values] of Object.entries(from))
+      for (const { v, by } of values) {
+        const has = (out[f] ??= []);
+        let x = has.find((o) => o.v === v);
+        if (!x) has.push((x = { v, by: [] }));
+        for (const b of by) back(x, [...b]);
+      }
+  return out;
+}
+
+/** A row's `data`. */
+export const namesOf = (data: unknown): Names => (data ? pool(JSON.parse(data as string) as Names, {}) : {});
+
+/** Write a record's names as `names`: made, changed, or gone if there are none. */
+export async function putNames(cs: ChangeSet, id: string, names: Names): Promise<void> {
+  const some = Object.fromEntries(Object.entries(names).filter(([, v]) => v.length));
+  const row = await cs.get("names", id);
+  if (!Object.keys(some).length) return void (row && (await cs.remove("names", id)));
+  if (row) await cs.set("names", id, "data", JSON.stringify(some));
+  else await cs.create("names", { record_id: id, v: 0, data: JSON.stringify(some) });
+}
+
 export class NameIndex {
-  /** record id → field → candidates. */
-  private cands = new Map<string, Map<string, Row[]>>();
-  /** candidate id → supporters. */
-  private sups = new Map<string, Row[]>();
+  private names = new Map<string, Names>();
   /** record id → field → locks. */
   private locks = new Map<string, Map<string, Row[]>>();
   private quarantined = new Set<string>();
@@ -40,40 +78,28 @@ export class NameIndex {
   static async load(cs: ChangeSet, recordIds: string[]): Promise<NameIndex> {
     const x = new NameIndex(cs);
     x.quarantined = new Set((await cs.db.all<{ actor: string }>("SELECT actor FROM quarantined")).map((r) => r.actor));
-    const cands = await cs.by("candidate", "record_id", recordIds);
-    for (const c of cands) x.addCand(c);
-    for (const s of await cs.by("supporter", "candidate_id", cands.map((c) => c.id))) x.addSup(s);
+    for (const r of await cs.load("names", recordIds)) x.names.set(r.record_id as string, namesOf(r.data));
     for (const l of await cs.by("lock", "record_id", recordIds)) x.addLock(l);
     return x;
   }
 
-  private addCand(c: Row) {
-    const byField = this.cands.get(c.record_id as string) ?? new Map<string, Row[]>();
-    this.cands.set(c.record_id as string, byField);
-    byField.set(c.field as string, [...(byField.get(c.field as string) ?? []), c]);
-  }
-  private addSup(s: Row) {
-    this.sups.set(s.candidate_id as string, [...(this.sups.get(s.candidate_id as string) ?? []), s]);
-  }
   private addLock(l: Row) {
     const byField = this.locks.get(l.record_id as string) ?? new Map<string, Row[]>();
     this.locks.set(l.record_id as string, byField);
     byField.set(l.field as string, [...(byField.get(l.field as string) ?? []), l]);
   }
 
-  candidates(id: string, field: string): Row[] {
-    return this.cands.get(id)?.get(field) ?? [];
-  }
-  supporters(candId: string): Row[] {
-    return this.sups.get(candId) ?? [];
+  /** What's been given for a record's field. */
+  values(id: string, field: string): Value[] {
+    return this.names.get(id)?.[field] ?? [];
   }
 
-  /** A candidate's support now: its supporters' weights, halving each year, quarantined ones left out. */
-  score(candId: string): number {
+  /** A value's support now: its backers' weights, halving each year, quarantined ones left out. */
+  score(x: Value): number {
     let n = 0;
-    for (const s of this.supporters(candId)) {
-      if (s.void || this.quarantined.has(s.actor as string)) continue;
-      n += (s.weight as number) * 0.5 ** ((this.cs.at - (s.at as number)) / HALF_LIFE_MS);
+    for (const [actor, at, weight, gone] of x.by) {
+      if (gone || this.quarantined.has(actor)) continue;
+      n += weight * 0.5 ** ((this.cs.at - at) / HALF_LIFE_MS);
     }
     return n;
   }
@@ -85,32 +111,47 @@ export class NameIndex {
    * shown is chosen again.
    */
   async assert(kind: KindName, id: string, field: string, value: string, actor: string, source: Source = "user", weight = 1): Promise<void> {
-    const cs = this.cs;
-    let cand = this.candidates(id, field).find((c) => c.value === value);
-    if (!cand) {
-      cand = await cs.create("candidate", { record_id: id, field, value });
-      this.addCand(cand);
+    const names = this.names.get(id) ?? {};
+    this.names.set(id, names);
+    const values = (names[field] ??= []);
+    let changed = false;
+    let said = values.find((x) => x.v === value);
+    if (!said) values.push((said = { v: value, by: [] }));
+    for (const x of values) {
+      if (x === said) continue;
+      for (const b of x.by) if (b[0] === actor && !b[3]) changed = !!(b[3] = 1);
     }
-    for (const c of this.candidates(id, field)) {
-      if (c.id === cand.id) continue;
-      for (const s of this.supporters(c.id as string)) if (s.actor === actor && !s.void) await cs.set("supporter", s.id as string, "void", 1);
+    const mine = said.by.find((b) => b[0] === actor);
+    if (!mine) changed = !!said.by.push([actor, this.cs.at, weight, 0, source]);
+    else if (mine[3] || mine[4] !== source) {
+      [mine[3], mine[4]] = [0, source];
+      changed = true;
     }
-    const mine = this.supporters(cand.id as string).find((s) => s.actor === actor);
-    if (!mine) this.addSup(await cs.create("supporter", { candidate_id: cand.id, actor, at: cs.at, weight, void: 0, source }));
-    else {
-      if (mine.void) await cs.set("supporter", mine.id as string, "void", 0);
-      if (mine.source !== source) await cs.set("supporter", mine.id as string, "source", source);
-    }
+    if (changed) await putNames(this.cs, id, names);
     await this.choose(kind, id, field);
   }
 
   /** `actor` no longer says `field` of record `id` is `value`: its support goes, and the field is empty when no one says anything of it any more. */
   async retract(kind: KindName, id: string, field: string, value: string, actor: string): Promise<void> {
-    const mine = this.candidates(id, field).filter((c) => c.value === value).flatMap((c) => this.supporters(c.id as string)).filter((s) => s.actor === actor && !s.void);
+    const mine = this.values(id, field).filter((x) => x.v === value).flatMap((x) => x.by).filter((b) => b[0] === actor && !b[3]);
     if (!mine.length) return;
-    for (const s of mine) await this.cs.set("supporter", s.id as string, "void", 1);
+    for (const b of mine) b[3] = 1;
+    await putNames(this.cs, id, this.names.get(id)!);
     await this.choose(kind, id, field);
-    if (!this.candidates(id, field).some((c) => this.score(c.id as string) > 0) && !this.locks.get(id)?.get(field)?.length) await this.cs.set(kind, id, field, "");
+    if (!this.backed(id, field) && !this.locks.get(id)?.get(field)?.length) await this.cs.set(kind, id, field, "");
+  }
+
+  /** Anyone stands by a value of the field (or by `value`). */
+  backed(id: string, field: string, value?: string): boolean {
+    return this.values(id, field).some((x) => (value === undefined || x.v === value) && this.score(x) > 0);
+  }
+
+  /** The field's value is no longer one anyone stands by: another that someone does, or none. */
+  async rechoose(kind: KindName, id: string, field: string): Promise<void> {
+    const row = await this.cs.get(kind, id);
+    if (!row || !row[field] || this.locks.get(id)?.get(field)?.length || this.backed(id, field, String(row[field]))) return;
+    if (this.backed(id, field)) await this.choose(kind, id, field);
+    else await this.cs.set(kind, id, field, "");
   }
 
   /** Set the field to its locked value, or to the best-supported candidate if it leads by the margin. */
@@ -125,7 +166,7 @@ export class NameIndex {
       await cs.set(kind, id, field, lock.value);
       return;
     }
-    const scored = this.candidates(id, field).map((c) => ({ value: c.value as string, score: this.score(c.id as string) }));
+    const scored = this.values(id, field).map((x) => ({ value: x.v, score: this.score(x) }));
     const current = String(row[field] ?? "");
     const best = scored.filter((c) => c.score > 0).sort((a, b) => b.score - a.score || (a.value === current ? -1 : b.value === current ? 1 : 0))[0];
     if (!best || best.value === current) return;
@@ -139,8 +180,8 @@ export class NameIndex {
 
   /** The candidates of a record's field, with their support (for pages). */
   view(id: string, field: string): { value: string; score: number; supporters: number }[] {
-    return this.candidates(id, field)
-      .map((c) => ({ value: c.value as string, score: Math.round(this.score(c.id as string) * 100) / 100, supporters: this.supporters(c.id as string).filter((s) => !s.void).length }))
+    return this.values(id, field)
+      .map((x) => ({ value: x.v, score: Math.round(this.score(x) * 100) / 100, supporters: x.by.filter((b) => !b[3]).length }))
       .sort((a, b) => b.score - a.score);
   }
 

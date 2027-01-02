@@ -784,8 +784,7 @@ changesets(id, at, actor_kind /* air|fcc|recorder|contributor|steward|admin */, 
 revisions(id, changeset_id, record_kind, record_id, field, before_json, after_json)
 system_revs(system_id, rev, changeset_id)        /* what each version of a system was */
 snapshots(system_id, rev, r2_key)
-candidates(record_kind, record_id, field, value, first_at, last_at, score)
-supporters(candidate_id, actor_kind, actor_id, at, base_rev, weight)
+names(record_id, v, data)     -- a record's candidates and their supporters, in one row: field → [{v, by: [[who, when, weight, void, source]]}]
 locks(record_kind, record_id, field, value, by, at, reason)
 observations(id, recorder_id, cell, at, app_version, base_rev, r2_key, status)
 accounts(id, provider, handle, trust, created) / roles(account_id, role, scope_kind, scope_id)
