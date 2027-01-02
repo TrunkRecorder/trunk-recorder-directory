@@ -5,6 +5,7 @@ import { test } from "node:test";
 import { HALF_LIFE_MS, NameIndex } from "../src/names.ts";
 import { sqlite } from "../src/sqlite.ts";
 import { ChangeSet } from "../src/store.ts";
+import { backers } from "./helpers.ts";
 
 const DAY = 86400_000;
 const T0 = Date.UTC(2026, 0, 1);
@@ -48,13 +49,12 @@ test("an actor that changes its mind moves its support (no double counting)", as
   assert.equal(await say(T0, "alpha", [["r_a", "Two"], ["r_a", "One"]]), "Two", "back where it was: 1 to 3");
   assert.equal(await say(T0, "alpha", [["r_b", "One"]]), "Two", "2 to 2: the one shown stays");
   assert.equal(await say(T0, "alpha", [["r_c", "One"]]), "One", "3 to 1");
-  const live = await db.all<any>("SELECT c.value, COUNT(*) AS n FROM supporters s JOIN candidates c ON c.id = s.candidate_id WHERE s.void = 0 GROUP BY c.value ORDER BY c.value");
-  assert.deepEqual(live.map((r) => [r.value, r.n]), [["One", 3], ["Two", 1]]);
+  const live = backers(db).filter((b) => !b.gone);
+  assert.deepEqual(["One", "Two"].map((v) => live.filter((b) => b.value === v).length), [3, 1]);
   assert.equal(await say(T0, "alpha", [["r_e", "One"]]), "One");
   // Back to its first choice: the old support comes back, not a new one.
   await say(T0, "alpha", [["r_b", "Two"]]);
-  const sup = await db.all<any>("SELECT COUNT(*) AS n FROM supporters WHERE actor = 'r_b'");
-  assert.equal(sup[0].n, 2);
+  assert.equal(backers(db).filter((b) => b.actor === "r_b").length, 2);
 });
 
 test("old support fades: a year-old majority loses to fresh voices", async () => {

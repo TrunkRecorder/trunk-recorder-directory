@@ -460,6 +460,8 @@ than per state.
 - Hide a record: kept, but off the site and API.
 - A takedown: hidden, with the legal reason in the audit log.
 - Quarantine a recorder ID or an account: its observations stop applying.
+- A share that fails is noted (`observations.status` = `failed`, with why), and after three failures in a row it's
+  refused for an hour, then two, up to a day (`share_failures`): D1 charges for what was written before a failure.
 - Bulk-revert everything a recorder or account did.
 
 Admin actions are themselves revisions (except what a takedown hides), so they can be
@@ -782,8 +784,7 @@ changesets(id, at, actor_kind /* air|fcc|recorder|contributor|steward|admin */, 
 revisions(id, changeset_id, record_kind, record_id, field, before_json, after_json)
 system_revs(system_id, rev, changeset_id)        /* what each version of a system was */
 snapshots(system_id, rev, r2_key)
-candidates(record_kind, record_id, field, value, first_at, last_at, score)
-supporters(candidate_id, actor_kind, actor_id, at, base_rev, weight)
+names(record_id, v, data)     -- a record's candidates and their supporters, in one row: field → [{v, by: [[who, when, weight, void, source]]}]
 locks(record_kind, record_id, field, value, by, at, reason)
 observations(id, recorder_id, cell, at, app_version, base_rev, r2_key, status)
 accounts(id, provider, handle, trust, created) / roles(account_id, role, scope_kind, scope_id)

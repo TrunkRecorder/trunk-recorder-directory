@@ -19,7 +19,7 @@ import { placeJoining } from "./twins.ts";
 import type { Places } from "./places.ts";
 import { revertActor, revertChangeset, revertSystemTo } from "./revert.ts";
 import { applyShare, matchShare, ownCallSigns, reindex, resolve, resolveAll, type ShareFrom } from "./share.ts";
-import { ChangeSet, type KindName, PREFIX_KIND } from "./store.ts";
+import { ChangeSet, type KindName, PREFIX_KIND, Raced } from "./store.ts";
 
 export const BASE = "/directory/api/v1";
 
@@ -265,7 +265,7 @@ export async function handle(env: Env, req: Request): Promise<Response> {
         // placed transmitters; who shared it, the recorders whose shares were applied.
         const n = await first<Row>(
           db,
-          `SELECT (SELECT COUNT(*) FROM systems WHERE status = 'active') AS systems, (SELECT COUNT(*) FROM sites) AS sites, (SELECT COUNT(*) FROM talkgroups) AS talkgroups, (SELECT COUNT(*) FROM observations) AS shares,
+          `SELECT (SELECT COUNT(*) FROM systems WHERE status = 'active') AS systems, (SELECT COUNT(*) FROM sites) AS sites, (SELECT COUNT(*) FROM talkgroups) AS talkgroups, (SELECT COUNT(*) FROM observations WHERE status != 'failed') AS shares,
              (SELECT COUNT(DISTINCT recorder_id) FROM observations WHERE status = 'applied') AS recorders, (SELECT MAX(at) FROM observations WHERE status = 'applied') AS lastShare`,
         );
         const placed = await first<Row>(
@@ -363,7 +363,14 @@ async function share(env: Env, req: Request): Promise<Response> {
   const db = env.db;
   const now = env.now?.() ?? Date.now();
   const id = newId("obs");
-  const quarantined = await first(db, "SELECT actor FROM quarantined WHERE actor = ?", [obs.recorder]);
+  const what = `${obs.recorder} ${obs.directory?.id ?? `${obs.system.type} ${obs.system.name ?? ""}`}`;
+  const { quarantined, failures, until } = (await first<{ quarantined: string | null; failures: number | null; until: number | null }>(
+    db,
+    "SELECT (SELECT actor FROM quarantined WHERE actor = ?) AS quarantined, (SELECT n FROM share_failures WHERE key = ?) AS failures, (SELECT until FROM share_failures WHERE key = ?) AS until",
+    [obs.recorder, what, what],
+  ))!;
+  // (Before anything is kept or written of it.)
+  if (!quarantined && until && until > now) return err(429, `this share has failed ${failures} times: it's taken again after ${new Date(until).toISOString().slice(0, 16).replace("T", " ")} UTC`);
   const key = `${new Date(now).toISOString().slice(0, 10)}/${id}.json`;
   await env.putObservation(key, JSON.stringify(obs));
   if (quarantined) {
@@ -371,6 +378,38 @@ async function share(env: Env, req: Request): Promise<Response> {
     // (Answered as if taken: a quarantined recorder isn't told.)
     return json({ observation: id, system: obs.directory?.id ?? null, rev: obs.directory?.rev ?? 0, sites: [], created: false, merged: [] }, 202);
   }
+  try {
+    return await apply(env, obs, { id, key, now, what, failures: failures ?? 0 });
+  } catch (e) {
+    // Kept with why, and not taken again at once if it goes on: what it wrote before it failed is paid for each time.
+    const why = e instanceof Error ? e.message : String(e);
+    console.error(`share ${id} of ${obs.recorder} failed: ${why}`);
+    const n = (failures ?? 0) + 1;
+    await db
+      .batch([
+        { sql: "INSERT INTO observations (id, recorder_id, at, app_version, r2_key, status, note) VALUES (?, ?, ?, ?, ?, 'failed', ?)", params: [id, obs.recorder, now, obs.app, key, why.slice(0, 500)] },
+        { sql: "INSERT OR REPLACE INTO share_failures (key, n, at, until) VALUES (?, ?, ?, ?)", params: [what, n, now, n < 3 ? 0 : now + Math.min(24, 2 ** (n - 3)) * 3_600_000] },
+      ])
+      .catch((e2) => console.error(`and wasn't noted: ${e2 instanceof Error ? e2.message : String(e2)}`));
+    throw e;
+  }
+}
+
+/** Again, if another share changed the same names meanwhile. */
+async function unraced<T>(run: () => Promise<T>): Promise<T> {
+  for (let tries = 1; ; tries++) {
+    try {
+      return await run();
+    } catch (e) {
+      if (!(e instanceof Raced) || tries === 3) throw e;
+    }
+  }
+}
+
+/** A share, into the directory. */
+async function apply(env: Env, obs: Observation, as: { id: string; key: string; now: number; what: string; failures: number }): Promise<Response> {
+  const { id, key, now } = as;
+  const db = env.db;
   // Where it's from, by its towers (never its recorder): the region its weak identities match in, and its call signs.
   const from = env.towersOf ? await env.towersOf(obs) : env.fcc ? await shareTowers(db, env.fcc, obs).catch(() => ownCallSigns(obs)) : ownCallSigns(obs);
   // Decisive evidence that it's of two systems: merge them first, so the share lands on one.
@@ -386,7 +425,7 @@ async function share(env: Env, req: Request): Promise<Response> {
       merged.push(gone);
     }
   }
-  const res = await applyShare(db, obs, id, now, from);
+  const res = await unraced(() => applyShare(db, obs, id, now, from));
   let systemId = res.systemId;
   for (const w of res.mergeWith) {
     if (w.decisive) {
@@ -409,7 +448,7 @@ async function share(env: Env, req: Request): Promise<Response> {
       console.warn(`placing ${systemId}: ${e instanceof Error ? e.message : String(e)}`);
     }
   }
-  await db.batch([{ sql: "INSERT INTO observations (id, recorder_id, at, app_version, system_id, base_rev, r2_key, status, changeset_id) VALUES (?, ?, ?, ?, ?, ?, ?, 'applied', ?)", params: [id, obs.recorder, now, obs.app, systemId, obs.directory?.rev ?? null, key, res.changesetId] }]);
+  await db.batch([{ sql: "INSERT INTO observations (id, recorder_id, at, app_version, system_id, base_rev, r2_key, status, changeset_id) VALUES (?, ?, ?, ?, ?, ?, ?, 'applied', ?)", params: [id, obs.recorder, now, obs.app, systemId, obs.directory?.rev ?? null, key, res.changesetId] }, ...(as.failures ? [{ sql: "DELETE FROM share_failures WHERE key = ?", params: [as.what] }] : [])]);
   const sites = await resolveAll(db, res.sites);
   const rev = (await first<{ rev: number }>(db, "SELECT rev FROM systems WHERE id = ?", [systemId]))?.rev ?? res.rev;
   return json({ observation: id, system: systemId, rev, sites, created: res.created, merged }, 201);

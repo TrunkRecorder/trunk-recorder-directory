@@ -7,6 +7,7 @@ import { readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { regionOf } from "../src/geo.ts";
+import { namesOf } from "../src/names.ts";
 import { Places } from "../src/places.ts";
 import { ownCallSigns } from "../src/share.ts";
 import { fccSqlite, sqlite } from "../src/sqlite.ts";
@@ -22,8 +23,9 @@ export const DENVER = latLngToCell(39.74, -104.99, 6);
 export const fixturePlaces = () => new Places((st) => readFile(join(import.meta.dirname, "fixtures", "geo", `${st}.json`), "utf8").catch(() => null));
 
 /** `place`: sites are placed from the FCC fixture's licenses after each share. */
-export function directory(opts: { place?: boolean } = {}) {
-  const db = sqlite();
+/** `path`: a database that's there already. */
+export function directory(opts: { place?: boolean; path?: string } = {}) {
+  const db = sqlite(opts.path);
   if (opts.place) db.raw.exec(readFileSync(join(import.meta.dirname, "fixtures", "places.sql"), "utf8"));
   const kept: Record<string, string> = {};
   let clock = Date.UTC(2026, 9, 21);
@@ -63,6 +65,11 @@ export function directory(opts: { place?: boolean } = {}) {
     },
   };
 }
+
+/** Everyone who backs a value, in the whole database. */
+export const backers = (db: ReturnType<typeof sqlite>) =>
+  (db.raw.prepare("SELECT record_id, data FROM names").all() as { record_id: string; data: string }[]).flatMap((r) =>
+    Object.entries(namesOf(r.data)).flatMap(([field, values]) => values.flatMap(({ v: value, by }) => by.map(([actor, , , gone, source]) => ({ record: r.record_id, field, value, actor, gone: !!gone, source })))));
 
 /** A P25 site as TRP shares it. */
 export function p25Site(rfss: number, site: number, cc: number, more: Partial<ObservedSite> & { wacn?: number; sysId?: number; neighbours?: [number, number, number][] } = {}): ObservedSite {

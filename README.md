@@ -63,7 +63,7 @@ sends `{trpTour: "pause" | "play"}` as it scrolls out of and into sight).
 | `src/observation.ts` | What a share from TRP is, and checking one |
 | `src/share.ts` | Applying a share: matching (site first), air facts, names, talkgroups |
 | `src/claims.ts` | Identity claims: what the air says, as keys (weak ones scoped to a region) |
-| `src/names.ts` | Candidates and supporters: which name is shown |
+| `src/names.ts` | Candidates and supporters (one row a record): which name is shown |
 | `src/store.ts` | Change sets and revisions: every write goes through one |
 | `src/merge.ts`, `src/revert.ts` | Merging two systems; undoing change sets |
 | `src/read.ts` | A system as it is or was, talkgroups, near a place, search, history, diffs, TRP's config |

@@ -6,7 +6,8 @@
 // is the one its sites are in, else the one its identity names, else a new
 // one. What the air says is applied (it only adds and refreshes); what a person
 // wrote is an assertion ([names.ts]) and only what they changed from the
-// version they imported counts. One share is one change set.
+// version they imported counts. One share is one change set, or, for a very
+// big one, several in a row (`ChangeSet.part`), undone together (revert.ts).
 
 import { type ClaimKeys, callSignClaim, neighbourClaim, ownNeighbour, siteClaims, systemClaim } from "./claims.ts";
 import { type Db, type Row, IN_LIST, insertRows, list } from "./db.ts";
@@ -433,6 +434,7 @@ export async function applyShare(db: Db, obs: Observation, observationId: string
     const id = row.id as string;
     if (row.status === "heard" && t.alpha) await cs.set("talkgroup", id, "status", "active");
     for (const f of TG_FIELDS) await say("talkgroup", id, f, t[f], t.source);
+    await cs.part();
   }
   const tgSites: unknown[][] = [];
   for (const h of obs.heardTalkgroups ?? []) {
@@ -448,7 +450,7 @@ export async function applyShare(db: Db, obs: Observation, observationId: string
   // (Most shares only count what was heard: the index is as it was.)
   if (cs.changed(SEARCHED)) await reindex(db, sys);
   const rev = revs.get(sys) ?? ((await db.all<{ rev: number }>("SELECT rev FROM systems WHERE id = ?", [sys]))[0]?.rev ?? 0);
-  return { systemId: sys, rev, created, sites: siteIds, merged: [], changesetId: cs.empty ? null : cs.id, mergeWith: [...mergeWith].map(([id, e]) => ({ id, ...e })) };
+  return { systemId: sys, rev, created, sites: siteIds, merged: [], changesetId: cs.written, mergeWith: [...mergeWith].map(([id, e]) => ({ id, ...e })) };
 }
 
 /**
