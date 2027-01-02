@@ -443,7 +443,7 @@ export async function history(db: Db, id: string, opts: { before?: number; limit
   for (const r of rows) {
     const summary: HistoryEntry["summary"] = {};
     for (const x of await db.all<{ record_kind: string; field: string; before: string | null; after: string | null }>("SELECT record_kind, field, before IS NULL AS b, after IS NULL AS a, before, after FROM revisions WHERE changeset_id = ?", [r.id])) {
-      if (["claim", "supporter", "candidate"].includes(x.record_kind)) continue;
+      if (["claim", "supporter", "candidate", "names"].includes(x.record_kind)) continue;
       const e = (summary[x.record_kind] ??= { added: 0, changed: 0, removed: 0 });
       if (x.field === "*" && x.before === null) e.added++;
       else if (x.field === "*" && x.after === null) e.removed++;
@@ -468,7 +468,7 @@ export async function history(db: Db, id: string, opts: { before?: number; limit
 export async function changeset(db: Db, id: string): Promise<{ info: Row; revisions: Row[] } | null> {
   const info = await first<Row>(db, "SELECT id, at, actor_kind, kind, observation_id IS NOT NULL AS shared, reverts_id, note FROM changesets WHERE id = ?", [id]);
   if (!info) return null;
-  const revisions = await db.all<Row>("SELECT record_kind, record_id, field, before, after FROM revisions WHERE changeset_id = ? AND record_kind NOT IN ('claim', 'supporter') ORDER BY seq", [id]);
+  const revisions = await db.all<Row>("SELECT record_kind, record_id, field, before, after FROM revisions WHERE changeset_id = ? AND record_kind NOT IN ('claim', 'supporter', 'names') ORDER BY seq", [id]);
   return { info, revisions: revisions.map((r) => ({ ...r, before: r.before === null ? null : JSON.parse(r.before as string), after: r.after === null ? null : JSON.parse(r.after as string) })) };
 }
 

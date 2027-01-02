@@ -10,7 +10,7 @@ import { ChangeSet } from "../src/store.ts";
 const actor = { actorKind: "admin" as const, actorId: "test", kind: "edit" as const };
 const system = (cs: ChangeSet, name = "") => cs.create("system", { type: "p25", name, status: "active", created_at: 1, updated_at: 1 });
 
-test("a change set writes its records and a revision for each change; the system's version goes up once", async () => {
+test("a change set writes its records and a revision for each (one made in it has one, as it ended up); the system's version goes up once", async () => {
   const db = sqlite();
   const cs = new ChangeSet(db, actor, 1000);
   const s = await system(cs, "A");
@@ -20,8 +20,8 @@ test("a change set writes its records and a revision for each change; the system
   const revs = await cs.commit();
   assert.equal(revs.get(s.id as string), 1);
   const rows = await db.all<any>("SELECT record_kind, field, before, after FROM revisions ORDER BY seq");
-  assert.deepEqual(rows.map((r) => [r.record_kind, r.field]), [["system", "*"], ["site", "*"], ["system", "name"]]);
-  assert.equal(JSON.parse(rows[2].before), "A");
+  assert.deepEqual(rows.map((r) => [r.record_kind, r.field]), [["system", "*"], ["site", "*"]]);
+  assert.equal(JSON.parse(rows[0].after).name, "B");
   assert.deepEqual((await db.all<any>("SELECT name, rev FROM systems"))[0], { name: "B", rev: 1 });
   assert.deepEqual(await db.all("SELECT system_id, rev, changeset_id FROM system_revs"), [{ system_id: s.id, rev: 1, changeset_id: cs.id }]);
   assert.equal((await db.all<any>("SELECT kind, actor_id FROM changesets"))[0].actor_id, "test");

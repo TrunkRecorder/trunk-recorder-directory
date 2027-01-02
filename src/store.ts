@@ -42,6 +42,11 @@ export const KINDS: Record<string, Kind> = {
 
 export type KindName = keyof typeof KINDS;
 
+/** In `revisions`, the kind of a row that has the candidates and supporters made for a record, together (`ChangeSet.kept`). */
+export const NAMES = "names";
+/** How many records are written at once, about, where it can be in parts. (In production a share of 16,000 revisions went through, and ones several times that were stopped.) */
+const PART = 12_000;
+
 /** An ID's kind, by its prefix. */
 export const PREFIX_KIND: Record<string, KindName> = Object.fromEntries(
   Object.entries(KINDS).filter(([, t]) => t.prefix).map(([k, t]) => [t.prefix!, k]),
@@ -67,7 +72,7 @@ interface Revision {
 const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 
 export class ChangeSet {
-  readonly id = newId("cs");
+  id = newId("cs");
   readonly at: number;
   /** kind:id → the row now (null: removed). */
   private rows = new Map<string, Row | null>();
@@ -77,7 +82,14 @@ export class ChangeSet {
   private indexes = new Map<string, { kind: KindName; column: string; read: Set<unknown>; ids: Map<unknown, Set<string>> }>();
   /** IDs made here: nothing in the database has them yet. */
   private made = new Set<unknown>();
-  readonly revisions: Revision[] = [];
+  revisions: Revision[] = [];
+  /** kind:id of records made since it was last written: their one revision has them as they end up. */
+  private fresh = new Set<string>();
+  /** kind:id of records made, changed or removed since it was last written. */
+  private dirty = new Set<string>();
+  /** The change sets this was written as so far (`part`), and the fields they changed (kind.field). */
+  private parts: string[] = [];
+  private wrote = new Set<string>();
   private stats: Stmt[] = [];
   /** Systems whose version this change set makes. */
   readonly systems = new Set<string>();
@@ -217,6 +229,8 @@ export class ChangeSet {
     if (!this.stored.has(key)) this.stored.set(key, null);
     this.put(kind, id, r);
     this.revisions.push({ kind, id, field: "*", before: null, after: r });
+    this.fresh.add(key);
+    this.dirty.add(key);
     await this.touch(kind, r);
     return r;
   }
@@ -230,7 +244,9 @@ export class ChangeSet {
     if (same(r[field], value)) return;
     // (Both systems' versions, when it moves from one to another.)
     await this.touch(kind, r);
-    this.revisions.push({ kind, id, field, before: r[field] ?? null, after: value ?? null });
+    // (One made just now is kept as it ends up: no revision for each step.)
+    if (!this.fresh.has(this.k(kind, id))) this.revisions.push({ kind, id, field, before: r[field] ?? null, after: value ?? null });
+    this.dirty.add(this.k(kind, id));
     r[field] = value;
     this.put(kind, id, r);
     await this.touch(kind, r);
@@ -242,6 +258,8 @@ export class ChangeSet {
     if (!r) return;
     await this.touch(kind, r);
     this.revisions.push({ kind, id, field: "*", before: r, after: null });
+    this.fresh.delete(this.k(kind, id));
+    this.dirty.add(this.k(kind, id));
     this.rows.set(this.k(kind, id), null);
   }
 
@@ -252,6 +270,7 @@ export class ChangeSet {
     if (await this.get(kind, id)) return;
     this.put(kind, id, { ...row });
     this.revisions.push({ kind, id, field: "*", before: null, after: row });
+    this.dirty.add(this.k(kind, id));
     await this.touch(kind, row);
   }
 
@@ -259,6 +278,7 @@ export class ChangeSet {
   async stat(kind: KindName, id: string, values: Row, add: Row = {}): Promise<void> {
     const r = await this.get(kind, id);
     if (!r) return;
+    this.dirty.add(this.k(kind, id));
     for (const [f, v] of Object.entries(values)) r[f] = v;
     for (const [f, v] of Object.entries(add)) r[f] = ((r[f] as number) ?? 0) + (v as number);
   }
@@ -275,17 +295,80 @@ export class ChangeSet {
 
   /** Whether it changes any of these fields, by kind of record (`*`: one made or removed). */
   changed(fields: Record<string, string[]>): boolean {
-    return this.revisions.some((r) => fields[r.kind]?.includes(r.field));
+    return this.revisions.some((r) => fields[r.kind]?.includes(r.field)) || Object.entries(fields).some(([k, fs]) => fs.some((f) => this.wrote.has(`${k}.${f}`)));
   }
 
   get empty(): boolean {
-    return !this.revisions.length;
+    return !this.revisions.length && !this.parts.length;
+  }
+
+  /** The change set it was written as: the last of them, if in parts. Null: it changed nothing. */
+  get written(): string | null {
+    return this.revisions.length ? this.id : (this.parts[this.parts.length - 1] ?? null);
+  }
+
+  /**
+   * Between two records, in something that can be very big (a statewide system's talkgroups): write what there is so
+   * far, if that's much, as a change set of its own, and go on. D1 stops a batch that runs long, undoes it, and still
+   * charges for every row; and a share that stops after some parts goes on from there when it's sent again.
+   */
+  async part(): Promise<void> {
+    if (this.dirty.size < PART) return;
+    await this.write();
+    for (const r of this.revisions) this.wrote.add(`${r.kind}.${r.field}`);
+    if (this.revisions.length) this.parts.push(this.id);
+    for (const key of this.dirty) {
+      const now = this.rows.get(key);
+      this.stored.set(key, now ? { ...now } : null);
+    }
+    this.dirty.clear();
+    this.fresh.clear();
+    this.revisions = [];
+    this.stats = [];
+    this.systems.clear();
+    this.id = newId("cs");
+  }
+
+  /**
+   * The revisions as they're kept. A name's candidate and who backs it, made now, go with the others made for the same
+   * record as one (`names`, `+`: what was made), not a row each: a share of a big system makes tens of thousands.
+   */
+  private kept(): unknown[][] {
+    const out: unknown[][] = [];
+    const made = new Map<string, { kind: string; row: Row }[]>();
+    for (const r of this.revisions) {
+      const row = r.after as Row | null;
+      const of = r.field !== "*" || r.before !== null || !row ? null : r.kind === "candidate" ? row.record_id : r.kind === "supporter" ? this.rows.get(this.k("candidate", row.candidate_id as string))?.record_id : null;
+      if (!of) {
+        out.push([this.id, r.kind, r.id, r.field, r.before === null ? null : JSON.stringify(r.before), r.after === null ? null : JSON.stringify(r.after)]);
+        continue;
+      }
+      const have = made.get(of as string);
+      if (have) have.push({ kind: r.kind, row: row! });
+      else {
+        const some = [{ kind: r.kind, row: row! }];
+        made.set(of as string, some);
+        out.push([this.id, NAMES, of, "+", null, some]);
+      }
+    }
+    return out.map((r) => (r[1] === NAMES ? [...r.slice(0, 5), JSON.stringify(r[5])] : r));
   }
 
   /** Write it all, in one batch. The new version of each system it changed. */
   async commit(): Promise<Map<string, number>> {
+    const changed = await this.write();
+    const revs = new Map<string, number>();
+    if (changed.length) {
+      const got = await this.db.all<{ system_id: string; rev: number }>(`SELECT system_id, rev FROM system_revs WHERE changeset_id = ?`, [this.id]);
+      for (const g of got) revs.set(g.system_id, g.rev);
+    }
+    return revs;
+  }
+
+  /** The systems it made a new version of. */
+  private async write(): Promise<string[]> {
     const stmts: Stmt[] = [];
-    const revisioned = !this.empty;
+    const revisioned = this.revisions.length > 0;
     if (revisioned) {
       const i = this.info;
       stmts.push({
@@ -296,7 +379,8 @@ export class ChangeSet {
     // New rows, as multi-row INSERTs by table and column set; changed ones, as multi-row UPDATEs by the columns changed.
     const updates = new Map<string, { table: string; key: string; cols: string[]; rows: unknown[][] }>();
     const inserts = new Map<string, { table: string; cols: string[]; rows: unknown[][] }>();
-    for (const [key, now] of this.rows) {
+    for (const key of this.dirty) {
+      const now = this.rows.get(key) ?? null;
       const [kind, ...rest] = key.split(":");
       const id = rest.join(":");
       const t = KINDS[kind];
@@ -323,7 +407,7 @@ export class ChangeSet {
       ...insertRows(
         "revisions",
         ["changeset_id", "record_kind", "record_id", "field", "before", "after"],
-        this.revisions.map((r) => [this.id, r.kind, r.id, r.field, r.before === null ? null : JSON.stringify(r.before), r.after === null ? null : JSON.stringify(r.after)]),
+        this.kept(),
       ),
     );
     stmts.push(...this.stats);
@@ -334,11 +418,6 @@ export class ChangeSet {
       stmts.push({ sql: "UPDATE systems SET rev = rev + 1, updated_at = ? WHERE id = ?", params: [this.at, s] });
     }
     await this.db.batch(stmts);
-    const revs = new Map<string, number>();
-    if (changed.length) {
-      const got = await this.db.all<{ system_id: string; rev: number }>(`SELECT system_id, rev FROM system_revs WHERE changeset_id = ?`, [this.id]);
-      for (const g of got) revs.set(g.system_id, g.rev);
-    }
-    return revs;
+    return changed;
   }
 }

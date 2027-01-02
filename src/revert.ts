@@ -4,9 +4,9 @@
 // set like any other, so it can be reverted too. Merges revert the same way:
 // both systems come back with their IDs, and their redirects go.
 
-import type { Db } from "./db.ts";
+import { type Db, IN_LIST, list } from "./db.ts";
 import { reindex } from "./share.ts";
-import { ChangeSet, type ChangeSetInfo, type KindName } from "./store.ts";
+import { ChangeSet, type ChangeSetInfo, KINDS, type KindName, NAMES } from "./store.ts";
 
 interface Rev {
   seq: number;
@@ -35,6 +35,13 @@ export interface RevertResult {
 const json = (s: string | null) => (s === null ? null : JSON.parse(s));
 const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 
+/** Names made together (`ChangeSet.kept`), as a revision for each, newest first; any other as it is. */
+function each(r: Rev): Rev[] {
+  if ((r.record_kind as string) !== NAMES) return [r];
+  const made = JSON.parse(r.after!) as { kind: KindName; row: Record<string, unknown> }[];
+  return made.reverse().map(({ kind, row }) => ({ ...r, record_kind: kind, record_id: row[KINDS[kind].key] as string, field: "*", before: null, after: JSON.stringify(row) }));
+}
+
 /**
  * Undo `revisions` (newest first), as one change set. Changes since them in
  * change sets other than `undoing` make conflicts.
@@ -50,7 +57,7 @@ async function undo(db: Db, revisions: Rev[], undoing: Set<string>, info: Change
     );
     return rows.some((x) => !undoing.has(x.changeset_id));
   };
-  for (const r of [...revisions].sort((a, b) => b.seq - a.seq)) {
+  for (const r of revisions.sort((a, b) => b.seq - a.seq).flatMap(each)) {
     const before = json(r.before);
     const after = json(r.after);
     if (r.field === "*") {
@@ -86,13 +93,14 @@ async function undo(db: Db, revisions: Rev[], undoing: Set<string>, info: Change
   return { changesetId: cs.id, reverted, conflicts, systems: Object.fromEntries(revs) };
 }
 
-/** Revert one change set. */
+/** Revert one change set. A share's that was written in parts: all of them. */
 export async function revertChangeset(db: Db, id: string, actor: Omit<ChangeSetInfo, "kind" | "revertsId">): Promise<RevertResult> {
-  const cs = (await db.all("SELECT id FROM changesets WHERE id = ?", [id]))[0];
+  const cs = (await db.all("SELECT id, kind, actor_id, observation_id FROM changesets WHERE id = ?", [id]))[0];
   if (!cs) throw new Error("no such change set");
-  const revisions = await db.all<Rev>("SELECT * FROM revisions WHERE changeset_id = ? ORDER BY seq", [id]);
-  const res = await undo(db, revisions, new Set([id]), { ...actor, kind: "revert", revertsId: id, note: actor.note ?? "" });
-  await db.batch([{ sql: "UPDATE observations SET status = 'reverted' WHERE changeset_id = ?", params: [id] }]);
+  const sets = cs.kind === "share" && cs.observation_id ? (await db.all<{ id: string }>("SELECT id FROM changesets WHERE actor_id = ? AND observation_id = ? AND kind = 'share'", [cs.actor_id, cs.observation_id])).map((r) => r.id) : [id];
+  const revisions = await db.all<Rev>(`SELECT * FROM revisions WHERE changeset_id ${IN_LIST} ORDER BY seq`, [list(sets)]);
+  const res = await undo(db, revisions, new Set(sets), { ...actor, kind: "revert", revertsId: id, note: actor.note ?? "" });
+  await db.batch([{ sql: "UPDATE observations SET status = 'reverted' WHERE changeset_id IN (SELECT value FROM json_each(?))", params: [list(sets)] }]);
   return res;
 }
 

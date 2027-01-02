@@ -460,6 +460,8 @@ than per state.
 - Hide a record: kept, but off the site and API.
 - A takedown: hidden, with the legal reason in the audit log.
 - Quarantine a recorder ID or an account: its observations stop applying.
+- A share that fails is noted (`observations.status` = `failed`, with why), and after three failures in a row it's
+  refused for an hour, then two, up to a day (`share_failures`): D1 charges for what was written before a failure.
 - Bulk-revert everything a recorder or account did.
 
 Admin actions are themselves revisions (except what a takedown hides), so they can be
